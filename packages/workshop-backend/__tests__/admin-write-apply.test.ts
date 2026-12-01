@@ -77,7 +77,6 @@ function fakeUsers(ws: Workspace) {
       messageArrived: async () => {},
       getWorkspace: async () => null,
       getGadget: async () => null,
-      syncWorkspaceOutputs: async () => {},
     };
   };
   return {
@@ -126,7 +125,7 @@ function seed(ws: Workspace): void {
   impl.users = fakeUsers(ws);
   // The two side effects of opening a session that call out to the owner's account.
   impl.ensureAmbientCapsules = async () => {};
-  impl.markOutputsDirty = () => {};
+  impl.markListingDirty = () => {};
   impl.ownerId = OWNER_USER_ID;
   impl.ownerProfileId = OWNER.id;
   impl.storage.ownerId.put(OWNER_USER_ID);
@@ -307,9 +306,10 @@ describe("the effect of a write", () => {
     expect(messagesOf(ws).slice(0, 3)).toMatchObject([
       { author: BOB, type: "message", message: "Also add a streak counter.", steered: true },
       { author: OWNER, type: "message", message: "And make it dark.", steered: true },
-      { author: AGENT, type: "agentNudge",
-        text: "The user stopped this turn. Wait for a new request." },
+      { author: AGENT, type: "agentNudge" },
     ]);
+    // Stop's boundary tells the model nothing.
+    expect(messagesOf(ws)[2]).not.toHaveProperty("text");
   }));
 });
 
