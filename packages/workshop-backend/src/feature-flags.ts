@@ -12,6 +12,12 @@ const logger = createWorkshopLogger("workshop.feature-flags");
 type FeatureFlagEnv = {
   DEV?: boolean;
   FLAGS?: Pick<Flagship, "getBooleanValue">;
+  /**
+   * Fork: UI flags turned on for every user of a deployment that binds no Flagship app, as a
+   * comma-separated list of keys (e.g. "workshop-frontend-experimental"). Unlisted flags keep their
+   * defaults. Ignored where FLAGS is bound.
+   */
+  UI_FEATURE_FLAGS?: string;
 };
 
 type UiFeatureFlagEntry = [UiFeatureFlagName, boolean];
@@ -25,6 +31,12 @@ export async function resolveUiFeatureFlags(
   }
 
   const flags = env.FLAGS;
+  if (!flags && env.UI_FEATURE_FLAGS !== undefined) {
+    const on = new Set(env.UI_FEATURE_FLAGS.split(",").map((key) => key.trim()).filter(Boolean));
+    return Object.fromEntries(
+      UI_FEATURE_FLAGS.map((flag) => [flag.key, on.has(flag.key) || flag.default] as const),
+    ) as UiFeatureFlags;
+  }
   if (!flags) {
     logger.warn("Flagship binding missing; using default values", {
       event: "feature-flags.binding.missing",

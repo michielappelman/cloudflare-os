@@ -13,6 +13,23 @@ describe("resolveUiFeatureFlags", () => {
     await expect(resolveUiFeatureFlags({}, TEST_USER_ID)).resolves.toEqual(DEFAULT_UI_FEATURE_FLAGS);
   });
 
+  it("turns on the flags UI_FEATURE_FLAGS lists where Flagship is not configured", async () => {
+    const env = { UI_FEATURE_FLAGS: " workshop-frontend-experimental , unknown-flag" };
+
+    await expect(resolveUiFeatureFlags(env, TEST_USER_ID)).resolves.toEqual({
+      ...DEFAULT_UI_FEATURE_FLAGS, "workshop-frontend-experimental": true,
+    });
+  });
+
+  it("prefers Flagship over UI_FEATURE_FLAGS", async () => {
+    const getBooleanValue = vi.fn().mockResolvedValue(false);
+    const env = { FLAGS: { getBooleanValue }, UI_FEATURE_FLAGS: "workshop-frontend-experimental" };
+
+    await expect(resolveUiFeatureFlags(env, TEST_USER_ID)).resolves.toEqual(
+      Object.fromEntries(UI_FEATURE_FLAGS.map((flag) => [flag.key, false])),
+    );
+  });
+
   it("uses development values without evaluating Flagship", async () => {
     const getBooleanValue = vi.fn();
     const env = { DEV: true, FLAGS: { getBooleanValue } };
