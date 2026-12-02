@@ -25,11 +25,18 @@ export const ASSETS_BUILD_ID_FILE = "assets-build-id";
 
 const PLACEHOLDER = "__ASSETS_BUILD__";
 
-/** The Vite plugin that names a build (see above). Only `vite build` applies it. */
-export function assetsBuildId(): Plugin {
+/**
+ * The Vite plugin that names a build (see above). Only `vite build` applies it.
+ *
+ * Fork: typed `{ name: string }` outward rather than `Plugin`, which every Vite plugin is
+ * structurally. A deployment repository that links this file from its own workspace resolves
+ * `vite` to its own copy, whose `Plugin` (through its `DevEnvironment` class) a frontend's
+ * `vite.config.ts` on this workspace's copy does not accept.
+ */
+export function assetsBuildId(): { name: string } {
   // Vite resolves `publicDir` to an absolute path, or "" when it is disabled.
   let publicDir = "";
-  return {
+  const plugin: Plugin = {
     name: "gadgets:assets-build-id",
     apply: "build",
     // After every other plugin's output is in the bundle the id hashes.
@@ -61,6 +68,7 @@ export function assetsBuildId(): Plugin {
       this.emitFile({ type: "asset", fileName: ASSETS_BUILD_ID_FILE, source: id });
     },
   };
+  return plugin;
 }
 
 /** Every file under `dir`, by `/`-separated path relative to it, sorted; none when there is no dir. */
