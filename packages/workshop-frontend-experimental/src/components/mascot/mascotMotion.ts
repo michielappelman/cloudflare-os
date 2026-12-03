@@ -1,7 +1,7 @@
 import { isMotionOff, subscribeMotionLevel } from '@gadgets/ui'
 import { circlePath } from './circlePath'
 import { alignPoints, inverseTransformPoints, orderHalves, roundedPointsToPath, samplePath, splitOutline, transformPoints, type Point, type Pose } from './morph'
-import { cloudLobes, happyEye, sadCores, sadFace, sparkle } from './shapes'
+import { appleLobes as cloudLobes, appleStemBase, happyEye, sadCores, sadFace, sparkle } from './shapes'
 
 export type MascotEmotion = 'idle' | 'thinking' | 'happy' | 'sad' | 'error' | 'writing'
 type FaceEmotion = 'sad' | 'happy'
@@ -132,6 +132,7 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
   const faces = parts<SVGGElement>('face')
   const eyes = parts<SVGPathElement>('eye')
   const drops = parts<SVGPathElement>('drop')
+  const leaves = parts<SVGGElement>('leaf')
 
   let shown = false
   // The clock of coming and going: 0 is gone, `ARRIVED` is all there.
@@ -159,10 +160,11 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
   const pointer = { x: 0, y: 0, localX: 32, localY: 28, influence: 0, active: false }
   let reach = DEFAULT_REACH
   const lobes = [
-    { x: 37.8, y: 19.8, pull: 5.8, speed: 15, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
-    { x: 44.4, y: 33.1, pull: 4.5, speed: 11, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
-    { x: 26.5, y: 35.9, pull: 6.2, speed: 13, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
-    { x: 18.4, y: 24.1, pull: 5.1, speed: 17, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
+    // Fork: at the apple's lobes (`appleLobes`).
+    { x: 40.5, y: 23, pull: 5.8, speed: 15, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
+    { x: 38, y: 36, pull: 4.5, speed: 11, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
+    { x: 27, y: 36, pull: 6.2, speed: 13, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
+    { x: 24.5, y: 23, pull: 5.1, speed: 17, dx: 0, dy: 0, wanderX: 0, wanderY: 0, swell: 0 },
   ]
   // How much it billows: fully while idle or thinking, not at all otherwise. Thinking, it does so
   // faster, though no further, so the clock it runs on has a pace of its own.
@@ -171,7 +173,8 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
   let billowVigour = 4
   const follow = { x: 0, y: 0 }
   const weight = { x: 0, y: 0 }
-  const star = { x: 43.5, y: 32.7, rotation: 0, scale: 1 }
+  // Fork: in the middle of the apple, as in the logo, not in the cloud's right lobe.
+  const star = { x: 32.5, y: 30.5, rotation: 0, scale: 1 }
   const liquid = { x: 0, y: 0, vx: 0, vy: 0 }
   const shakenBody = { x: 0, velocity: 0 }
   // How far into writing it is, on a clock that runs forward while it writes and back otherwise: so
@@ -324,8 +327,9 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
       nextRainBand = (nextRainBand + 1) % rainBands.length
       const x = 7 + (band + 0.2 + Math.random() * 0.6) * 10
       const bottom = Math.max(
-        35.91 + Math.sqrt(Math.max(0, 19.85 ** 2 - (x - 26.46) ** 2)),
-        33.08 + Math.sqrt(Math.max(0, 19.85 ** 2 - (x - 44.42) ** 2)),
+        // Fork: the apple's lower lobes.
+        36 + Math.sqrt(Math.max(0, 16 ** 2 - (x - 27) ** 2)),
+        36 + Math.sqrt(Math.max(0, 16 ** 2 - (x - 38) ** 2)),
       )
       Object.assign(drop, {
         active: true,
@@ -466,8 +470,9 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
     poke *= Math.exp(-dt * 3)
     const boop = reduced ? 0 : Math.sin(poke * 10) * poke
 
-    let x = 42 + Math.sin(t * 0.85) * 3
-    let y = 31 + Math.cos(t * 1.1) * 3
+    // Fork: idling about the middle of the apple, as the logo has it, not the cloud's right lobe.
+    let x = 32.5 + Math.sin(t * 0.85) * 2.5
+    let y = 30.5 + Math.cos(t * 1.1) * 2.5
     let angle = Math.sin(t * 0.8) * 18
     let scale = 1 + Math.sin(t * 1.4) * 0.055
     let bounce = 0
@@ -683,6 +688,13 @@ export const startMascotMotion = (frame: HTMLElement, options: { swells?: boolea
     for (const element of sparkles) element.setAttribute('transform', transform)
     const faceTransform = `translate(${MIDDLE.x} ${MIDDLE.y}) scale(${sparkleSize * sparkleWrite}) translate(${-MIDDLE.x} ${-MIDDLE.y})`
     for (const element of faces) element.setAttribute('transform', faceTransform)
+
+    // Fork: the apple's stem and leaf ride the top of the body, sway about the stem as it billows
+    // (more busily while thinking), flick back when it is booped, and come and go with the sparkle.
+    const stem = deformationAt(appleStemBase.x, appleStemBase.y)
+    const leafSway = reduced ? 0 : Math.sin(t * 1.7) * (2 + 5 * billow) + Math.sin(t * 3.1 + 1) * 1.5 * billow - boop * 18
+    const leafTransform = `translate(${appleStemBase.x + stem.x} ${appleStemBase.y + stem.y}) rotate(${leafSway}) scale(${sparkleSize * sparkleWrite}) translate(${-appleStemBase.x} ${-appleStemBase.y})`
+    for (const element of leaves) element.setAttribute('transform', leafTransform)
 
     // Happy eyes float as one pair rather than following separate body lobes.
     const happyDisplacement = deformationAt(32.5, 27)

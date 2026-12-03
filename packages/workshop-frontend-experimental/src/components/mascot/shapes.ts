@@ -18,6 +18,31 @@ export const happyEye = 'M1.55 .57C.65 -.19 -.65 -.19 -1.55 .57L-6.115 4.414C-6.
 /** A raindrop one unit wide, centred on its origin. */
 export const raindrop = 'M0 -1.5C-.45 -1.5 -.5 -.85 -.85 -.3C-1.55 .5 -1.02 1.5 0 1.5C1.02 1.5 1.55 .5 .85 -.3C.5 -.85 .45 -1.5 0 -1.5Z'
 
+/**
+ * Fork: the mascot is the deployment's green apple rather than the cloud. Its four circles, in the
+ * cloud's order (top right, lower right, lower left, top left), whose union is an apple: two
+ * shoulders with a dip between them for the stem, and two rounder halves below, about the sparkle
+ * at the middle. The cloud's own stay below, for the illustrations that draw the mark.
+ */
+export const appleLobes = [
+  { x: 40.5, y: 23, radius: 15 },
+  { x: 38, y: 36, radius: 16 },
+  { x: 27, y: 36, radius: 16 },
+  { x: 24.5, y: 23, radius: 15 },
+]
+
+/** Where the apple's stem stands, at the dip between its shoulders: the leaf sways about it. */
+export const appleStemBase = { x: 32.8, y: 12 }
+
+/**
+ * The apple's sprig, one stroke: the stem rises out of the dip, bends right and sweeps on into the
+ * leaf, which ends in a point, leaning as the logo's leaf does. Its foot is under the body.
+ */
+export const appleSprig = 'M31.9 14C31.8 10.4 32.2 7.6 33.4 5.6C36 0.6 40.8 -2.4 47 -2.6C45.2 2.6 40.4 6.4 35 6.4C34.2 8.4 33.8 10.8 33.8 14Z'
+
+/** The leaf's midrib, a curve from where the stem turns into the leaf towards its point. */
+export const appleVein = 'M34.9 5.3C37.6 3.6 40.6 1.2 43.8 -0.9'
+
 /** The four circles whose union is the cloud's outline. */
 export const cloudLobes = [
   { x: 37.8037, y: 19.8467, radius: 19.8467 },

@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { cn } from '@cloudflare/kumo/utils'
 import { DEFAULT_REACH, RAINDROPS, startMascotMotion, type MascotEmotion, type MascotMotion } from './mascotMotion'
 import { useHdrDisplay } from '@/hooks/useHdrDisplay'
-import { raindrop, sparkle } from './shapes'
+import { appleSprig, appleVein, raindrop, sparkle } from './shapes'
 import sparkleHdr from './sparkleHdr.avif'
 
 export type { MascotEmotion }
@@ -33,7 +33,8 @@ export type MascotProps = {
    */
   disclosure?: { label: string; expanded: boolean; controls: string }
   /**
-   * `contrast` (the default) draws it in the colours of the viewer's own messages; `inverse` the
+   * Fork: ignored for colour, which is always the green apple; kept so callers stay upstream's.
+   * Upstream: `contrast` (the default) draws it in the colours of the viewer's own messages; `inverse` the
    * other way round, for on top of something drawn in `contrast`; `island` the same way round, for
    * on top of the connection island, which is all black in light; `brand` in the logo's orange,
    * with a white sparkle and face, as the mark is.
@@ -61,22 +62,23 @@ export type MascotProps = {
 
 export type MascotColor = 'contrast' | 'inverse' | 'island' | 'brand'
 
-// The brand orange is the logo asset's own (see `LogoIcon`), not a UI token. Kumo has the
-// contrast interior as a text colour only.
-const COLORS: Record<MascotColor, { body: string; interior: string }> = {
-  contrast: { body: 'fill-kumo-contrast', interior: 'text-kumo-inverse' },
-  inverse: { body: 'fill-current text-kumo-inverse', interior: 'text-kumo-contrast' },
-  island: { body: 'fill-current text-kumo-inverse', interior: 'text-(--color-island)' },
-  brand: { body: 'fill-[#FF5C2E]', interior: 'text-white' },
+// Fork: every colour is the deployment's green apple (branding/favicon.png in the starter): a
+// green lit from the upper left, a darker leaf, and a white sparkle and face, as the logo has.
+// Green with white reads on the light and dark surfaces the colours were for alike.
+const APPLE = { light: '#86D94F', middle: '#5CB831', dark: '#3F9A22', leaf: '#2F7D1C', leafTip: '#45A22A', vein: '#7CCB4A' }
+const COLORS: Record<MascotColor, { interior: string }> = {
+  contrast: { interior: 'text-white' },
+  inverse: { interior: 'text-white' },
+  island: { interior: 'text-white' },
+  brand: { interior: 'text-white' },
 }
 
 // Where the sparkle is white, an HDR white is laid over it: only then is there anything to brighten.
-// The interior is the viewer's inverse text colour, so white in light for `contrast` and in dark for
-// the others; `brand` is always white.
+// Fork: the interior is always white here.
 const HDR_WHITE: Record<MascotColor, string> = {
-  contrast: 'dark:hidden',
-  inverse: 'hidden dark:inline',
-  island: 'hidden dark:inline',
+  contrast: '',
+  inverse: '',
+  island: '',
   brand: '',
 }
 
@@ -98,7 +100,8 @@ const describe = (emotion: MascotEmotion) =>
         : `Mascot is ${emotion}. Make the sparkle spin`
 
 /**
- * The Workshop cloud, alive: it billows in place when idle, more busily while thinking, and has a face for
+ * The Workshop cloud, alive (fork: shaped and coloured as the deployment's green apple, with a leaf
+ * that sways on its stem): it billows in place when idle, more busily while thinking, and has a face for
  * happy and sad. It leans towards a pointer that comes near, or a finger on the screen near it,
  * stays still for people who ask for reduced motion, and rests while off screen. It is drawn in the colours of the viewer's own
  * messages: their fill for the body, their text colour for the sparkle and the face.
@@ -111,6 +114,8 @@ export const Mascot = memo(function Mascot({ emotion, shown = true, interactive,
   const motion = useRef<MascotMotion>(undefined)
   const interior = useId()
   const shape = useId()
+  const apple = useId()
+  const sprig = useId()
   // Where the sparkle is not to swell, there is no HDR white laid over it: nothing is there to brighten.
   const hdr = useHdrDisplay() && swells
 
@@ -136,12 +141,26 @@ export const Mascot = memo(function Mascot({ emotion, shown = true, interactive,
         <clipPath id={shape}>
           <path d={sparkle} />
         </clipPath>
+        <radialGradient id={apple} gradientUnits="userSpaceOnUse" cx="22" cy="20" r="42">
+          <stop offset="0" stopColor={APPLE.light} />
+          <stop offset="0.55" stopColor={APPLE.middle} />
+          <stop offset="1" stopColor={APPLE.dark} />
+        </radialGradient>
+        <linearGradient id={sprig} gradientUnits="userSpaceOnUse" x1="33" y1="12" x2="46" y2="-2">
+          <stop offset="0" stopColor={APPLE.leaf} />
+          <stop offset="1" stopColor={APPLE.leafTip} />
+        </linearGradient>
       </defs>
-      <g className={colors.body}>
+      {/* Fork: the apple's sprig, stem and leaf in one, behind the body, swaying about the stem (`data-part="leaf"`). */}
+      <g data-part="leaf" transform="scale(0)">
+        <path d={appleSprig} fill={`url(#${sprig})`} />
+        <path d={appleVein} fill="none" stroke={APPLE.vein} strokeWidth="0.9" strokeLinecap="round" opacity="0.85" />
+      </g>
+      <g fill={`url(#${apple})`}>
         {Array.from({ length: RAINDROPS }, (_, index) => <path key={index} data-part="drop" d={raindrop} transform="scale(0)" />)}
       </g>
       {/* Whatever of the sparkle or the face reaches past the body is drawn in the body's colour. */}
-      <g className={colors.body}>
+      <g fill={`url(#${apple})`}>
         {LOBES.map((lobe) => <path key={lobe} data-part="lobe" />)}
         <g data-part="sparkle"><path d={sparkle} /></g>
         <g data-part="face" opacity="0">
