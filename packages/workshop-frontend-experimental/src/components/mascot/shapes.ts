@@ -40,9 +40,6 @@ export const appleStemBase = { x: 32.8, y: 12 }
  */
 export const appleSprig = 'M31.9 14C31.8 10.4 32.2 7.6 33.4 5.6C36 0.6 40.8 -2.4 47 -2.6C45.2 2.6 40.4 6.4 35 6.4C34.2 8.4 33.8 10.8 33.8 14Z'
 
-/** The leaf's midrib, a curve from where the stem turns into the leaf towards its point. */
-export const appleVein = 'M34.9 5.3C37.6 3.6 40.6 1.2 43.8 -0.9'
-
 /** The four circles whose union is the cloud's outline. */
 export const cloudLobes = [
   { x: 37.8037, y: 19.8467, radius: 19.8467 },

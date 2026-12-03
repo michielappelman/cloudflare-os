@@ -2,7 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { cn } from '@cloudflare/kumo/utils'
 import { DEFAULT_REACH, RAINDROPS, startMascotMotion, type MascotEmotion, type MascotMotion } from './mascotMotion'
 import { useHdrDisplay } from '@/hooks/useHdrDisplay'
-import { appleSprig, appleVein, raindrop, sparkle } from './shapes'
+import { appleSprig, raindrop, sparkle } from './shapes'
 import sparkleHdr from './sparkleHdr.avif'
 
 export type { MascotEmotion }
@@ -65,7 +65,7 @@ export type MascotColor = 'contrast' | 'inverse' | 'island' | 'brand'
 // Fork: every colour is the deployment's green apple (branding/favicon.png in the starter): a
 // green lit from the upper left, a darker leaf, and a white sparkle and face, as the logo has.
 // Green with white reads on the light and dark surfaces the colours were for alike.
-const APPLE = { light: '#86D94F', middle: '#5CB831', dark: '#3F9A22', leaf: '#2F7D1C', leafTip: '#45A22A', vein: '#7CCB4A' }
+const APPLE = { light: '#86D94F', middle: '#5CB831', dark: '#3F9A22', leaf: '#2F7D1C', leafTip: '#45A22A' }
 const COLORS: Record<MascotColor, { interior: string }> = {
   contrast: { interior: 'text-white' },
   inverse: { interior: 'text-white' },
@@ -154,7 +154,6 @@ export const Mascot = memo(function Mascot({ emotion, shown = true, interactive,
       {/* Fork: the apple's sprig, stem and leaf in one, behind the body, swaying about the stem (`data-part="leaf"`). */}
       <g data-part="leaf" transform="scale(0)">
         <path d={appleSprig} fill={`url(#${sprig})`} />
-        <path d={appleVein} fill="none" stroke={APPLE.vein} strokeWidth="0.9" strokeLinecap="round" opacity="0.85" />
       </g>
       <g fill={`url(#${apple})`}>
         {Array.from({ length: RAINDROPS }, (_, index) => <path key={index} data-part="drop" d={raindrop} transform="scale(0)" />)}
