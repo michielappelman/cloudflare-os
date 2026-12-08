@@ -15,6 +15,7 @@ import LoginPage from '../LoginPage'
 import OnboardingWizard from '../OnboardingWizard'
 import AccountSelectionModal from '../components/billing/AccountSelectionModal'
 import { NotificationBridge } from '../features/notifications/NotificationBridge'
+import { ExpiredAccountsProvider } from '../components/ExpiredAccountsProvider'
 import { BrowserPushBridge } from '../features/notifications/BrowserPushBridge'
 import { UnreadStateBridge } from '../features/notifications/UnreadStateBridge'
 import {
@@ -137,10 +138,12 @@ function RootComponent() {
               <BrowserPushBridge />
               <NativeAppBridge />
               <PageUpdateNotice />
-              <AuthenticatedShell
-                authenticatedApi={authenticatedApi}
-                isWorkspaceEditor={isWorkspaceEditor}
-              />
+              <ExpiredAccountsProvider authenticatedApi={authenticatedApi}>
+                <AuthenticatedShell
+                  authenticatedApi={authenticatedApi}
+                  isWorkspaceEditor={isWorkspaceEditor}
+                />
+              </ExpiredAccountsProvider>
             </UnreadStateBridge>
           </Toasty>
         </TooltipProvider>
