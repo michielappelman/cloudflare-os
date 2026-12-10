@@ -264,7 +264,7 @@ export async function scriptedTurn(
     description: options.connection.description,
   }] };
   let chatId = options.chatId;
-  if (chatId === undefined) chatId = await ws.newChat(message, SCRIPTED_MODEL_ID, sent);
+  if (chatId === undefined) chatId = await ws.newChat(message, SCRIPTED_MODEL_ID, "review", sent);
   else await ws.sendChatMessage(chatId, message, SCRIPTED_MODEL_ID, sent);
   await waitFor("the turn's first step to be asked for", async () => script.requests.length >= 1 || null);
   await waitForIdleChat(ws, chatId);
@@ -321,9 +321,9 @@ export async function auditRecords(
 
 /** What kind each of a workspace's connections is, read through an audited view as `admin`. */
 export async function connectionKinds(admin: RpcStub<AdminApi>, workspaceId: string)
-    : Promise<(string | undefined)[]> {
+    : Promise<string[]> {
   using view = await admin.inspectWorkspace(workspaceId, "Checking the workspace's connections");
-  return (await view.listGatekeepers()).map(connection => connection.creationSpec?.type);
+  return (await view.listGatekeepers()).map(connection => connection.creationSpec.type);
 }
 
 /**

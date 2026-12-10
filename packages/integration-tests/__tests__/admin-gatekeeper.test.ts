@@ -71,14 +71,18 @@ it("is added only by a workspace owner who is a deployment admin", async () => {
   const turn = await agentTurn(outsider, theirs.ws, `out.admin = { value: typeof env.ADMIN };`);
   expect(await turn.results()).toEqual({ admin: { value: "undefined" } });
 
+  // The owner adds it while nobody else has the workspace open: with a "build" collaborator's
+  // session live, adding it restarts the workspace about 100ms later, and the calls that follow
+  // would race that restart.
+  const desk = await newWorkspace(suite, owner, "Triage, shared");
+  await addAdminConnection(desk.ws);
+
   // A deployment admin who collaborates in the owner's workspace cannot add it there either: it
   // would read as the owner.
-  const desk = await newWorkspace(suite, owner, "Triage, shared");
   expect(await desk.ws.addCollaborator(GRACE, "workspace")).not.toBeNull();
   using graceWs = await openAs(suite, grace, desk.id);
   await expect(graceWs.newAdminGatekeeper()).rejects.toThrow(ONLY_ADMIN_OWNER);
 
-  await addAdminConnection(desk.ws);
   expect(await connectionKinds(admin, desk.id)).toEqual(["admin"]);
   expect(await connectionKinds(admin, theirs.id)).toEqual([]);
 });
@@ -87,7 +91,7 @@ it("reads as the owner, each read observed and the views' calls audited through 
     async () => {
   const subject = await newMember(suite, "subject");
   const theirs = await newWorkspace(suite, subject, "A user's workspace");
-  await theirs.ws.newChat("hello", null);
+  await theirs.ws.newChat("hello", null, "auto");
   const triage = await newWorkspace(suite, owner, "Triage reads");
   const notes = await newWorkspace(suite, owner, "Notes");
 

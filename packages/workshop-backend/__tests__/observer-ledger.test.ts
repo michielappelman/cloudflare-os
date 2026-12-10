@@ -1235,19 +1235,6 @@ describe("background reads", () => {
     }
   }));
 
-  it("admits no one, calling nothing, while the workspace has a legacy connection", () =>
-      withWorld(async world => {
-    let { impl } = world;
-    await admitOffline(world);
-    let calls: FacetCall[] = [];
-    fakeFacets(impl, { calls });
-    await read(world, ["x"]);
-    impl.storage.gatekeepers.put({ ...impl.storage.gatekeepers.get(CONN), id: CONN + 50,
-      creationSpec: undefined });
-    expect(await background(world)).toBe(false);
-    expect(calls).toEqual([]);
-  }));
-
   it("checks a long history in one call per 10,000 new keys", () => withWorld(async world => {
     let { impl } = world;
     // Admitted before any action: a watermark of -1.
@@ -2265,6 +2252,8 @@ describe("pending creation", () => {
       let { impl } = world;
       impl.env = { ...impl.env, BLUEPRINTS: { get: async () => null } };
       impl.ownerId = "owner";
+      // The chat the creation is submitted from.
+      impl.storage.chatMeta.put({ id: 1, title: "Chat", mode: "auto", started: new Date(0), lastActive: new Date(0) });
       impl.traceAgentActionApproval = () => {};
       impl.wrapUserDo = (user: unknown) => user;
       let sharing = await impl.getSharingManager();
@@ -2319,8 +2308,7 @@ describe("pending creation", () => {
         leave();
         let [creation] = impl.storage.actions.pendingByGatekeeper.get(gatekeeperId);
         await impl.applyPendingAction(creation,
-            { type: "user", id: "owner", name: "Owner" }, false,
-            { creator: {}, configuration: null });
+            { type: "user", id: "owner", name: "Owner" }, { creator: {}, configuration: null });
         expect(impl.storage.actions.get(creation.id).state).toBe("approved");
         expect([...impl.storage.gatekeepers.list()].map((record: GatekeeperRecord) => record.id))
             .toEqual([gatekeeperId]);

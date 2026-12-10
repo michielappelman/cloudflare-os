@@ -6,7 +6,7 @@
 
 import { createTypedStorage, collection } from "@gadgets/typed-storage";
 import type {
-  AiChatAuthorInfo, AiModelConfig, BlueprintMetadata, BlueprintOutput, BlueprintUnpublishedChanges, BoundHookInfo,
+  AdminAccessGrant, AiChatAuthorInfo, AiModelConfig, BlueprintMetadata, BlueprintOutput, BlueprintUnpublishedChanges, BoundHookInfo,
   PushSubscriptionInfo, WorkspaceMetadata, WorkpieceId, UserNotification, ChatTimelineHead, WorkspaceSummary, UserPreferences,
 } from "@gadgets/workshop-shared/api";
 import { chatKey } from "./overseer-storage.js";
@@ -390,6 +390,10 @@ export function makeUserStorage(storage: DurableObjectStorage) {
       // This user's VAPID key pair, created on first use. Push subscriptions are bound to its
       // public key, so it is never rotated: a new key would orphan every subscribed device.
       pushVapidKeys: <VapidKeys | null>null,
+      // The one grant that lets deployment admins read the content of every workspace this user
+      // owns: the live one, or the last one until it is pruned; null when none was given. It is
+      // kept here alone: a workspace asks this account for it and never holds a copy.
+      accountAdminGrant: <AdminAccessGrant | null>null,
 
       // `passwordHash` value as passed to `login()`, but with an extra round of SHA-256 applied.
       //
