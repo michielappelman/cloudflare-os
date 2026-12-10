@@ -36,7 +36,7 @@ it("lists the icon chosen for a renamed workspace", async () => {
   using workspace = await authenticated.newWorkspace();
   const { id } = await workspace.getMetadata();
   await workspace.setTitle("Lab notebook");
-  await workspace.newChat("Record this without running an agent", null);
+  await workspace.newChat("Record this without running an agent", null, "auto");
 
   const listed = await waitFor("the workspace to be listed with its icon", async () => {
     const entry = (await authenticated.listWorkspaces()).find(workspace => workspace.id === id);
