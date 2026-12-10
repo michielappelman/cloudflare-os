@@ -10,6 +10,7 @@ import { isImeComposing } from '../../keyboardEvent'
 import { useUnreadState } from '../../features/notifications/UnreadStateBridge'
 import { UnreadBadge } from '../../features/notifications/UnreadBadge'
 import { WorkspaceIcon } from '../WorkspaceIcon'
+import { CHATS_PAUSED, ChatsPausedMark, chatsPaused } from '../../features/notifications/ChatsPausedMark'
 
 
 /**
@@ -56,6 +57,7 @@ export default function SidebarGadgetRow({
   }
 
   const muteDescription = describeMute(gadget.notificationMute)
+  const paused = chatsPaused(gadget)
 
   return (
     <Link
@@ -66,7 +68,7 @@ export default function SidebarGadgetRow({
       onClick={(e) => {
         if (renaming) e.preventDefault()
       }}
-      title={collapsed ? gadget.title || 'Untitled workspace' : undefined}
+      title={collapsed ? `${gadget.title || 'Untitled workspace'}${paused ? `\n${CHATS_PAUSED}` : ''}` : undefined}
     >
       <div className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-kumo-fill text-[10px] font-medium text-kumo-subtle">
         <WorkspaceIcon icon={gadget.icon} title={gadget.title} emojiClassName="text-[14px]" />
@@ -74,6 +76,11 @@ export default function SidebarGadgetRow({
           role="img"
           aria-label={`${unreadMessages} unread ${unreadMessages === 1 ? "message" : "messages"}`}
           className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-kumo-badge-blue" />}
+        {collapsed && paused && (
+          <span className="absolute -bottom-1 -right-1 rounded-full bg-kumo-elevated">
+            <ChatsPausedMark unnamed />
+          </span>
+        )}
       </div>
       {!collapsed && (
         <>
@@ -97,6 +104,7 @@ export default function SidebarGadgetRow({
           {muteDescription && (
             <BellSlash size={12} alt={muteDescription} className="shrink-0 text-kumo-inactive" />
           )}
+          {paused && <ChatsPausedMark />}
 
           {/* Inside the row's <Link>: stopPropagation blocks the Link's SPA handler, so preventDefault
               is needed to stop the native <a> from navigating. */}
@@ -165,7 +173,11 @@ export default function SidebarGadgetRow({
       )}
 
       {/* Collapsed rows show only the icon (aria-hidden), so name the link for screen readers. */}
-      {collapsed && <span className="sr-only">{gadget.title || 'Untitled workspace'}</span>}
+      {collapsed && (
+        <span className="sr-only">
+          {gadget.title || 'Untitled workspace'}{paused && `, ${CHATS_PAUSED.toLowerCase()}`}
+        </span>
+      )}
     </Link>
   )
 }
