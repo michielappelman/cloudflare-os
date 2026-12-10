@@ -92,6 +92,9 @@ async function setup() {
     const impl = getImpl(instance);
     impl.ownerId = user.id.toString();
     impl.storage.title.put("Dinner plans");
+    // The chat the agent's action comes from: an action from a chat that does not exist is refused.
+    impl.storage.chatMeta.put(
+        { id: 3, title: "Booking", started: new Date(0), lastActive: new Date(0), mode: "review" });
     impl.storage.gatekeepers.put({
       id: 1, resourceTitle: "Web Browser", class: {} as any,
       creationSpec: { type: "gatekeeper", vendorId: "browser", resourceUrl: "browser://web", typeUrlPattern: "browser://*" },
