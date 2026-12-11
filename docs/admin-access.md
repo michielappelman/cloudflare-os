@@ -7,8 +7,9 @@ changed which setting. What they see of a workspace or of an account is its meta
 workspace's content (chats, files, attachments) is read only where the deployment's environment
 allows it and only under a grant: a record, lasting 72 hours, given by the workspace's owner or by
 a second admin's approval (see [Grants](#grants)). Where the environment allows it, they can also
-change a workspace (see [Writes](#writes)). This document is the design record for that surface.
-The API itself is documented on `AdminApi`, `AdminWorkspaceView` and `AdminUserView` in
+change a workspace (see [Writes](#writes)). Users reach the admins through feedback reports, which have a document of their
+own ([feedback-reports.md](feedback-reports.md)). This document is the design record for that
+surface. The API itself is documented on `AdminApi`, `AdminWorkspaceView` and `AdminUserView` in
 `packages/workshop-shared/src/api.ts`; the pieces are:
 
 | Concern | Location |
@@ -44,11 +45,13 @@ Everything goes through `AuthenticatedApi.getAdminApi()`, which returns null unl
 caller is an admin. The admin check runs once, when the capability is minted, for every `AdminApi`
 method except inspection, which checks again, of a workspace (see [Inspection](#inspection)) and of
 a user's account (see [User inspection](#user-inspection)) alike, and `writeWorkspace()` and the
-content access and grant methods, which check on every call (see [Writes](#writes)).
+content access, grant and feedback report methods, which check on every call (see
+[Writes](#writes)).
 
 - **Settings**: the setters (signups, user search, view-only gadget sharing, site name and logo,
   instructions, resource and gatekeeper availability, models, update checks, ...), plus
-  `setAdminWorkspaceAccess()` and `setAdminAuditRetentionDays()`. Every setter is audited.
+  `setAdminWorkspaceAccess()`, `setAdminAuditRetentionDays()` and
+  `setFeedbackReportRetentionDays()`. Every setter is audited.
 - **The directory**: `listUsers()` and `listWorkspaces()`.
 - **Inspection**: `inspectWorkspace(workspaceId, reason, { lifetimeSeconds, access })`, which
   returns an `AdminWorkspaceView` of the workspace's metadata, or, when `access` asks for
@@ -59,6 +62,10 @@ content access and grant methods, which check on every call (see [Writes](#write
 - **Grants**: `endWorkspaceGrant(workspaceId, grantId, reason)` ends a grant a second admin
   approved (see [Grants](#grants)). It answers whatever the level and while writes are off.
 - **The audit log**: `listAdminAudit()` and `getAdminAuditStats()`.
+- **Feedback reports**: the listing, a report with its thread, an entry, the status, a claim and a
+  release of a report (`claimFeedbackReport()`, `releaseFeedbackReport()`), the links and an image's
+  bytes, with `whoami()`, which names the caller as a report names its assignee. None of these
+  is audited: see [feedback-reports.md](feedback-reports.md).
 - **Writes**, while the deployment's `ADMIN_WORKSPACE_WRITES` is `on`:
   `writeWorkspace(workspaceId, action, args, reason)`.
 
@@ -312,6 +319,15 @@ content reads are refused (`contentNotRequested`) and every other method answers
 - **A value that is neither is rejected** with a `TypeError` before the open runs, by
   `AdminApiImpl`'s RPC validation.
 
+**A view can be opened for a feedback report** (`AdminWorkspaceInspectOptions.forFeedbackReport`):
+it then reads content only under a grant given from the workspace's side, the workspace's or its
+owner's account-wide one, never under one the admins approved, and its description lists none of
+theirs. It opens for any report about the workspace, whoever filed it: the report need not carry
+the grant, and a read does not show that its reporter chose to share content with it. The
+workspace asks the report store first whether the report is about it
+(`FeedbackReportsDurableObject.checkReportWorkspace()`), and refuses any other id as `notFound`,
+before the open is recorded: a refused open read only the report store.
+
 What a view was opened for is fixed for its life and is on every record it makes (`requested`).
 An investigation therefore starts on a metadata view and moves to content deliberately, in a
 second `inspectWorkspace()` call with a reason of its own, and the log shows when it did.
@@ -555,8 +571,9 @@ An `AdminAccessGrant` holds:
 | `level` | What it lets admins read: `"content"`. A field, so that another level needs no migration. |
 | `source` | `"owner"`, or `"admins"` for a second admin's approval. |
 | `scope` | `"workspace"`: the one workspace it is stored in. `"account"` (an owner's only): every workspace its giver owns. |
-| `grantedBy` | The owner, or the approving admin. |
+| `grantedBy` | For `"owner"`: who gave or last renewed it, the owner or a collaborator who can edit the workspace. For `"admins"`: the approving admin. |
 | `requestedBy`, `requestId`, `reason` | For `"admins"`: the admin who asked, the content access request it was approved through, and why, as the requester gave it. |
+| `reportId` | For `"owner"`: the feedback report it was given with, when it was given with one. |
 | `grantedAt`, `expiresAt` | When it was given, and when it stops being live unless ended sooner: 72 hours after it was given or last renewed. |
 | `revokedAt`, `revokedBy` | When it was ended early and by whom. Set once, never cleared. |
 
@@ -588,30 +605,36 @@ replaces it whatever its age. Every grant of a workspace is deleted with it.
 
 ### The owner's grant
 
-Only the workspace's owner grants. Three methods on `Overseer`, refused for anyone else as
-`deleteSelf()` is and denied in a `use` session:
+The workspace's owner grants, and so does a collaborator who can edit it, unless only the owner
+adds people to the workspace (`ownerInvitesOnly`): who lets people in lets admins in. It is
+called the owner's grant after its source, `"owner"`, whoever gave it, and `grantedBy` names who
+gave or last renewed it. Three methods on `Overseer`, refused for anyone else and denied in a
+`use` session:
 
-- `grantAdminAccess()` gives the grant for 72 hours and returns it, or moves the live one's end
-  to 72 hours from now, any number of times;
+- `grantAdminAccess({ reportId? })` gives the grant for 72 hours and returns it, or moves the live
+  one's end to 72 hours from now, any number of times;
 - `revokeAdminAccess()` ends it, and works whatever the deployment's level. It changes nothing
   when there is no live one;
 - `getAdminGrant()` returns it: the live one, or the last one while it is still kept, else null.
 
 A workspace keeps one owner's grant, as the account does (see
 [The account-wide grant](#the-account-wide-grant)): a renewal keeps its id, and a grant given
-after it ended is a new one that replaces the ended record. A collaborator cannot grant. Giving
-and renewing are refused `contentOff` while the level in force is below `"content"`.
+after it ended is a new one that replaces the ended record. Whoever may give it may renew, end
+and read it, whoever gave it; the owner is not told that a collaborator did. Giving and renewing
+are refused `contentOff` while the level in force is below `"content"`. `reportId` names a
+feedback report the caller filed about the workspace, which then shows the grant (see
+[feedback-reports.md](feedback-reports.md#the-grant-given-with-a-report)).
 
-**The three methods read and write only the owner's own record.** They take no id, and a grant
-whose source is `"admins"` is stored apart from it: none of them reads, writes, deletes or
-returns one, and each answers the same whether or not one exists, so an owner cannot learn by
-probing that one does (see
+**The three methods read and write only that one record.** They take no id, and a grant whose
+source is `"admins"` is stored apart from it: none of them reads, writes, deletes or returns
+one, and each answers the same whether or not one exists, so nobody in the workspace can learn
+by probing that one does (see
 [Who sees a write in the workspace](#who-sees-a-write-in-the-workspace)).
 
 ### The account-wide grant
 
 "All my workspaces" is one record in the owner's account, given, renewed and ended through the
-owner's own `AuthenticatedApi`: `grantAccountAdminAccess()` gives it, in place of an
+owner's own `AuthenticatedApi`: `grantAccountAdminAccess({ reportId? })` gives it, in place of an
 ended one, or moves the live one's end to 72 hours from now, `revokeAccountAdminAccess()` ends it,
 and `getAccountAdminGrant()` returns it. It is never copied into a workspace, and it covers
 workspaces made after it was given.
@@ -748,10 +771,10 @@ nobody a request, its approval or the grant it gives:
 - the grant is absent from every member-facing method. The owner's grant methods never write,
   delete or return an approval's grant and append nothing because one exists: `getAdminGrant()`
   answers with the owner's own grant or null, `grantAdminAccess()` gives or renews the owner's
-  own, and `revokeAdminAccess()` ends the owner's own or nothing, so the owner cannot learn by
-  probing that it exists;
+  own, and `revokeAdminAccess()` ends the owner's own or nothing, so nobody in the workspace can
+  learn by probing that it exists;
 - nothing a member can call, see or subscribe to changes because such a grant exists or because
-  content was read, under any grant. An owner's own grant is theirs to read and to end, and the
+  content was read, under any grant. An owner's grant is its givers' to read and to end, and the
   reads made under it are in the admins' audit log, not in the workspace;
 - one thing is not hidden: an admin's call starts an idle workspace's Durable Object as any
   call does, and a chat subscriber is sent the time that instance started
@@ -766,9 +789,11 @@ records of the request, the approval and every read made under the grant.
 
 Giving, renewing and ending an owner's grant, and its expiry, on one workspace or account-wide,
 write no record to the admin audit log. The log records what admins do. So nothing bounds how
-often an owner grants or renews. Admins learn of an owner's grant where they work:
+often an owner, or on one workspace a collaborator who can edit it, grants or renews. Admins
+learn of an owner's grant where they work:
 
 - among the workspace's live grants on the admin view (`describe().grants`);
+- on the feedback report it was given with;
 - by its id (`grantId`) on the record of every content call made under it, which is all the audit
   log says of it.
 
@@ -810,7 +835,7 @@ Audit tab, never by the workspace's members.
 - **refuses a workspace never initialised or since deleted** (`workspaceNotFound`) before anything
   else, writing nothing, as `openForAdmin()` does;
 - rejects with a `TypeError` a reason that is blank or longer than
-  `MAX_ADMIN_ACCESS_REASON_LENGTH` (500) characters, a `via` that is not `"api"` or `"cli"`, and
+  `MAX_ADMIN_ACCESS_REASON_LENGTH` (500) characters, a `via` that is not an `AdminVia`, and
   arguments that are not the action's (`adminWriteArgs()`: each action takes only its own,
   `AdminWriteArgs` lists them, and only what the action takes is kept);
 - **re-checks the admin and the switch** through the workspace's own environment (`impl.env`): the
@@ -860,23 +885,66 @@ workspace about 100 ms after it answers, and an operation can throw partway.
 
 ## Through an agent
 
-A workspace owner who is a deployment admin can give its agents and gadgets this API's reads,
-through the admin connection, a gatekeeper built into the Workshop (`admin-gatekeeper.ts`,
-connection "Deployment admin"). They add it from the connection picker or the composer, and an
-agent spawner may bind it, so the agents it spawns hold it as any other connection in their env.
-`Overseer.newAdminGatekeeper()` is the one place it is added, and refuses anyone but such an owner:
-a collaborator cannot add it, an admin or not, since it reads as the owner.
+A workspace owner who is a deployment admin can give its agents and gadgets this API's reads, a
+write that waits for a person, writes to feedback reports and a watcher of them, through the admin
+connection, a gatekeeper built into the Workshop
+(`admin-gatekeeper.ts`, connection "Deployment admin"). They add it from the connection picker or
+the composer, and an agent spawner may bind it, so the agents it spawns hold it as any other
+connection in their env. `Overseer.newAdminGatekeeper()` is the one place it is added, and refuses
+anyone but such an owner: a collaborator cannot add it, an admin or not, since it reads as the
+owner.
 
-**What it serves.** A session is an `AdminBinding` (in `api.ts`, a `Pick` of `AdminApi`): the
-seven reads `getSettings()`, `listUsers()`, `listWorkspaces()`, `inspectWorkspace()`,
-`inspectUser()`, `listAdminAudit()` and `getAdminAuditStats()`, and every method of the two views
-the inspections open. The agent's declarations are generated from that type
-(`packages/api-schema`). Each method is wrapped by hand: it requires the owner to be a deployment
-admin now, makes the call on an `AdminApiImpl` acting as the owner and labelled
-`via: "gatekeeper"`, records an observation with its own title and description, its arguments as
-fields, and asks again before it answers. No setter or write is wrapped, so none is reachable.
-The view's [content reads](#the-five-content-reads) are among them, and answer only under a live
-grant, as for any admin.
+**What it serves.** A session is an `AdminBinding` (in `api.ts`, an interface extending a `Pick` of
+`AdminApi`): the thirteen reads `getSettings()`, `listUsers()`, `listWorkspaces()`,
+`inspectWorkspace()`, `inspectUser()`, `listAdminAudit()`, `getAdminAuditStats()`,
+`listContentAccessRequests()`, `getContentAccessRequest()`, `whoami()`, `listFeedbackReports()`,
+`getFeedbackReport()` and `readFeedbackReportImage()`, every method of the two views the inspections
+open, the five queued calls below and `watchFeedbackReports()`. The agent's declarations are
+generated from that type (`packages/api-schema`). Each read is wrapped by hand: it requires the
+owner to be a deployment admin now, makes the call on an `AdminApiImpl` acting as the owner and
+labelled `via: "gatekeeper"`, records an observation with its own title and description, its
+arguments as fields, and asks again before it answers. No setter, no other write, no content
+request and no decision on one is wrapped, so none is reachable. The view's
+[content reads](#the-five-content-reads) are among them, and answer only under a live grant, as
+for any admin.
+
+**What it queues.** `writeWorkspace()` takes `AdminApi`'s parameters and resolves to nothing: it
+queues an action on the connection's facet (`admin-gatekeeper-actions.ts`, the kit's
+`defineActions` over an `ActionJournal` in the facet's storage) and reads nothing, so it marks
+nothing restricted. Before anything is queued the session checks the workspace id's form and the
+arguments as the Admin API would (`adminWriteArgs()`, `validateAdminAccessReason()`), refuses a
+write to the connection's own workspace, and requires the owner to be an admin and the connection
+on. The write may not be approved by a rule (`autoApprovable: false`: write-gatekeeper rule 4);
+it awaits its decision, so the agent's turn pauses on its card, and is claimed before it applies,
+so it never runs twice. Applying opens an `AdminApiImpl` as the owner, through the connection
+(`AdminCaller` `{via: "gatekeeper", workspaceId}`), once the owner is still an admin and the
+connection still on, else the action stays pending, and makes the one call. A refusal the Admin
+API makes before it writes anything (`TERMINAL_REFUSALS`) fails the action for good; a demoted
+owner leaves it pending; anything else is an outcome nobody knows, never run again. The facet
+applies through `applyActions()` (the kit's `applyList`), which reports a failure for good and an
+unknown outcome as not retryable, so that the approver can only reject them.
+**Feedback reports.** `addFeedbackReportEntry()`, `setFeedbackReportStatus()`,
+`claimFeedbackReport()` and `releaseFeedbackReport()` are queued the same way, checked first as the
+Admin API checks them, as four kinds: a reply to the reporter (`feedback-report-reply`) is never
+approved by a rule, since it reaches someone who is no admin; a note and a claim or release, which
+stay among the admins, may be, and so may a status, though the reporter reads a change of the status
+they see and a closed report takes no reply or image from them. A chat in Auto mode applies those
+three at once, with no rule, in a workspace that holds no restricted data. While the deployment
+takes no feedback reports each is refused `FEEDBACK_REPORTS_OFF` before anything is queued. The
+claim takes no report over. What they write carries `via: "gatekeeper"` and the agent's workspace
+(`agent`, for admins alone) and is bounded apart from what people write (see
+[feedback reports](feedback-reports.md#through-the-admin-connection)).
+
+**Watching.** `watchFeedbackReports(watcher)` binds a persistent stub as a hook, disabled until a
+person enables it, with an `AdminReportHookController` of its own. The feedback report store then
+queues an event for it (ids and labels only) with each report filed and each write to one, and
+delivers it from its alarm through the controller, which calls nothing while the owner is no
+admin, the connection is off or feedback reports are, and otherwise once the firing has observed the event as
+restricted data. An event whose report retention has deleted since is finished undelivered. The Workshop fires the connection's hooks under `ADMIN_CONNECTION_ID`
+(`connectionOrAdminVendorId()`), so turning the connection off stops them.
+
+The write's record carries `via: "gatekeeper"`, the agent's workspace (`agent`) and the agent's
+reason, which the person who approved the card read.
 
 **Who sees what it read.** Its reads set the restricted-data latch and report one subresource,
 `global`, so the workspace's actions wait for a person and its web fetches are restricted. A
@@ -972,6 +1040,7 @@ admin can read; choosing Content alone is refused while the cap is below it.
 
 Below `"content"`:
 
+- the Report feedback dialog offers no content grant;
 - `grantAdminAccess()` and `grantAccountAdminAccess()` are refused (`contentOff`), to give a
   grant and to renew one;
 - no content access can be requested or approved (`contentOff`);
@@ -991,21 +1060,22 @@ for while it is absent is refused.
 
 ### The environment's bounds
 
-Two backend variables bound what admins may choose. They are environment variables for the reason
-authentication config is (`auth/config.ts`): a compromised admin session must not be able to widen
-them. A third, `ADMIN_WORKSPACE_WRITES`, is a switch with no admin setting under it, and an
-environment variable for the same reason.
+Three backend variables bound what admins may choose. They are environment variables for the
+reason authentication config is (`auth/config.ts`): a compromised admin session must not be able
+to widen them. A fourth, `ADMIN_WORKSPACE_WRITES`, is a switch with no admin setting under it, and
+an environment variable for the same reason.
 
 | Variable | Values | Default | Effect |
 | --- | --- | --- | --- |
 | `ADMIN_WORKSPACE_ACCESS_MAX` | `off`, `metadata`, `content` (any case, trimmed) | `metadata` (unset or blank) | The highest level admins may choose. `off` turns inspection off whatever admins choose. `content` is needed before any grant can be given or used: it lets admins choose Content, at which a workspace's content is read only under a live grant. A value that is not a level is `off`, logged as an error: it bounds a security setting, so `none`, `false` or a typo of `off` must fail closed, never grant the default. |
 | `ADMIN_AUDIT_RETENTION_MIN_DAYS` | a positive whole number of days, at most 3650 (`MAX_ADMIN_AUDIT_RETENTION_DAYS`); a larger value counts as 3650 | 90 (unset, blank or invalid; an invalid value is logged) | The fewest days the audit log keeps a record, whatever admins choose. |
+| `FEEDBACK_REPORT_RETENTION_MIN_DAYS` | a positive whole number of days, at most 3650 (`MAX_FEEDBACK_REPORT_RETENTION_DAYS`); a larger value counts as 3650 | 90 (unset, blank or invalid; an invalid value is logged) | The fewest days a [feedback report](feedback-reports.md#retention) is kept, whatever admins choose. |
 | `ADMIN_WORKSPACE_WRITES` | `on`, `off` (any case, trimmed) | `off` (unset or blank) | Whether admins may make [writes](#writes) to workspaces. Any other value is off, logged as an error, so `true`, `1` or a typo of `on` never enables them. |
 
 The admins' choice is kept in `AdminConfig` as they set it, and `adminAccessPolicy()` holds it within
 the bounds wherever it is enforced: `inspectWorkspace()`, `inspectUser()`, every view call, the
-grant methods, a content access request, its approval and its grant, the settings audit and the audit
-log's own floor. `getSettings()` reports `chosen`, the bound
+grant methods, a content access request, its approval and its grant, the settings audit, the audit
+log's own floor and the feedback reports' deletion. `getSettings()` reports `chosen`, the bound
 (`max` or `min`), and `effective`, which is what is enforced. The setters refuse a value outside the
 bounds, naming the variable; a choice stored before a bound tightened is kept but not enforced.
 `setAdminWorkspaceAccess()` refuses a value that is not a level, storing and recording nothing.
@@ -1021,12 +1091,13 @@ write: the level does (see [Asking for content without the owner](#asking-for-co
 
 ### Setting the bounds
 
-All three are variables of the backend Worker (`workshop-backend`):
+All four are variables of the backend Worker (`workshop-backend`):
 
 - **Locally** (`pnpm run-local`, `pnpm dev-server`): set them in the shell or in the root
-  `.dev.vars`; `scripts/run-dev-server.ts` passes all three through to the backend, for example
-  `ADMIN_WORKSPACE_ACCESS_MAX=content pnpm dev-server` or
-  `ADMIN_WORKSPACE_WRITES=on pnpm dev-server`. A local instance has one admin, `admin`, and an
+  `.dev.vars`; `scripts/run-dev-server.ts` passes all four through to the backend. The cap is
+  `content` there unless the shell or `.dev.vars` sets it (the shell wins when both do), as in a
+  preview, and writes stay off unless the shell or `.dev.vars` sets `ADMIN_WORKSPACE_WRITES` to
+  `on`. A local instance has one admin, `admin`, and an
   approval of content access needs two: `ADMINS` in the shell (comma-separated usernames)
   replaces that list, so `ADMINS=admin,grace pnpm dev-server` gives a second admin. That is for
   local development only; no deployment path reads the shell's `ADMINS`.
@@ -1036,11 +1107,17 @@ All three are variables of the backend Worker (`workshop-backend`):
   they replace the Worker's variables on every deploy, so a value set in the Cloudflare dashboard
   lasts only until the next deploy, and until such a tool carries these variables its
   deployments run with the defaults. Any redeploy that writes its own variables must carry all
-  three.
+  four.
 - **Pull request previews** (`scripts/preview/staging-config.ts`): `ADMIN_WORKSPACE_WRITES` is `on`
   and `ADMIN_WORKSPACE_ACCESS_MAX` is `content` in each preview, so that writes, grants and content
   reads can be tried there, and both keep their defaults in the shared baseline the previews branch
-  from. The retention floor keeps its default.
+  from. The two retention floors keep their defaults.
+
+**The feedback reports' floor** works as the audit log's does. `FEEDBACK_REPORT_RETENTION_MIN_DAYS`
+is the fewest days a report is kept from its filing, whatever admins choose;
+`setFeedbackReportRetentionDays()` refuses fewer, naming the variable, and `getSettings()` reports
+`feedbackReportRetentionDays` as `chosen`, `min` and `effective`. A retention an admin chose below a
+floor that is then raised is kept as chosen and held up to the floor wherever it is enforced.
 
 ### When a variable is dropped
 
@@ -1049,8 +1126,10 @@ All three are variables of the backend Worker (`workshop-backend`):
   deploy that drops `ADMIN_WORKSPACE_ACCESS_MAX=content` puts the level in force back at
   `metadata` once it is live: no grant can be given or used, and a grant still live reads nothing
   unless the cap returns before the grant's end.
-- The floor falls back to 90 days, and with it the retention actually kept wherever the admins
-  chose less, which prunes the older records.
+- The audit floor falls back to 90 days, and with it the retention actually kept wherever the
+  admins chose less, which prunes the older records.
+- The feedback reports' floor falls back to 90 days the same way, and the reports older than the
+  retention then in force are deleted by the store's next daily run.
 - Writes go off.
 
 So set what you want in the admin panel too: the admins' choices persist in the deployment's
@@ -1061,6 +1140,7 @@ settings across deploys, while a variable only bounds what an admin session can 
 - **To keep a retention**, set it in the Audit tab: the floor only stops an admin session from
   choosing less. The tab says when the floor is what holds retention up; it saves only a value
   that is typed, so type the number of days you want kept, even the minimum.
+- **To keep a retention for feedback reports**, set it in the Reports tab, for the same reason.
 
 ## The audit
 
@@ -1238,7 +1318,8 @@ cannot be written does not happen. The workspace keeps no note of the write (see
 its step the same way: a request, a denial, an approval or an ending whose record cannot be
 written is not taken. A grant step writes nothing to the workspace a member can see.
 
-An owner's grant calls append nothing to the log.
+An owner's grant calls append nothing to the log, and neither do the feedback report methods (see
+[feedback-reports.md](feedback-reports.md#what-is-recorded-where)).
 
 ### Which refusals are recorded
 
@@ -1263,10 +1344,11 @@ An owner's grant calls append nothing to the log.
 | An approval the workspace refuses (`notAdmin`, `secondAdminRequired`, `requestNotPending`, `contentOff`, `workspaceChanged`, `workspaceNotFound`) | No | No grant was given; the request is stored as `"failed"` with the refusal. |
 | An `endWorkspaceGrant()` refused `notAdmin`, `workspaceNotFound` or `notFound` (an id naming no live grant with source `"admins"`) | No. One refused `notFound` only after its record was appended, because another admin ended the grant meanwhile, leaves that record | No grant changed. A record left behind is of the attempt. |
 | An owner's grant call, refused or not (`grantAdminAccess()` and its siblings, the account-wide grant) | No | An owner's grant is the owner's own record: the log records what admins do. |
+| A feedback report method, refused or not | No | A report's thread is its own record (see [feedback-reports.md](feedback-reports.md#what-is-recorded-where)). |
 
 ### Setting records
 
-Every setter of a setting is recorded before its
+Every setter of a setting, `setFeedbackReportRetentionDays()` among them, is recorded before its
 change takes effect. `AdminSettings.#mutateAdminConfig()`, which
 serializes every `AdminConfig` write, is the chokepoint: each admin-facing mutator takes a
 trailing `AdminSettingActor` (who, which session, `via`, and the `AdminApi` method), and the
@@ -1294,9 +1376,13 @@ chokepoint records `diffAdminConfig(current, next)` before `storage.adminConfig.
 
 Not recorded: reads (`getSettings`, `isBlueprintFeatured`, `getUpdateStatus`,
 `listContentAccessRequests`, `getContentAccessRequest`, the listings and the audit log itself), the
-gateway tests, `checkForUpdates`, and the deployment's own promotion of its bundled formats, which
-no admin made. The content access requests and `endWorkspaceGrant` are recorded, as grant records and not
-setting records.
+gateway tests, `checkForUpdates`, the deployment's own promotion of its bundled formats, which
+no admin made, and the feedback report methods, the five that write to a report included
+(`addFeedbackReportEntry`, `setFeedbackReportStatus`, `claimFeedbackReport`,
+`releaseFeedbackReport`, `setFeedbackReportLinks`): a report's thread is its own record, of its
+entries, its status changes and its changes of assignee; replacing a report's links keeps no author
+and no time. The content access requests and `endWorkspaceGrant` are recorded, as grant records and
+not setting records.
 
 ### Text bounds
 
@@ -1324,7 +1410,8 @@ workspace whose isolate still runs code that sends no such field, during a rollo
 record kept; such a caller returns metadata only, so `metadata` is what its answer held. A value
 that is neither is a `TypeError`, as for any malformed record.
 
-A grant's `grantedBy` and `revokedBy` are bounded the same way before they are stored (`namedUser()`): the id as a long owner id is, the name cut to 256
+A grant's `grantedBy` and `revokedBy`, and every user a feedback report keeps, are bounded the same
+way before they are stored (`namedUser()`): the id as a long owner id is, the name cut to 256
 characters.
 
 ### Retention and pruning
@@ -1402,6 +1489,10 @@ The admins' grant methods refuse with a code from `ADMIN_GRANT_ERROR_CODES` (rea
 | `ADMIN_GRANT_WORKSPACE_CHANGED` | An approval reached a workspace whose owner is not the one the request named, so no grant was given. |
 | `ADMIN_GRANT_SECOND_ADMIN_REQUIRED` | The admin who made a request tried to approve it, or the workspace was handed such an approval: another admin must approve it. |
 
+The feedback report methods refuse with a code from `FEEDBACK_REPORT_ERROR_CODES`, listed in
+[feedback-reports.md](feedback-reports.md#error-codes); the admins' also refuse with
+`ADMIN_NOT_ADMIN`.
+
 ## Tests
 
 Unit suites, in `packages/workshop-backend/__tests__/`:
@@ -1436,6 +1527,11 @@ Unit suites, in `packages/workshop-backend/__tests__/`:
   and letting go of a view it opened, a demotion stopping the session and its views, malformed
   arguments and unwrapped methods refused; and its facet, made by a real Overseer, verifying
   observers by the Workshop's verifiers and reading the real Admin API as its owner.
+- `admin-gatekeeper-actions.test.ts`: the connection's actions over a journal and a recording
+  Admin API, their cards and which a rule may approve, the claim before the one call, which refusals
+  fail an action for good and which leave it pending; and through its facet, the checks made
+  before anything is queued, its own workspace refused, and an approved action made as the owner
+  through the connection, or left pending while the owner is no admin or the connection is off.
 - `admin-view.test.ts`: `adminViewCall()`, the call discipline both views share: the order of its
   checks, its read of the setting, the read and the record before the answer; each call recorded
   with no retention, its read handed the level in force; a call refused and recorded while the
@@ -1523,17 +1619,22 @@ Grants and content reads add these, in the same directory:
   it, not once revoked, not with an end that is not a valid time, not at another level), what
   counts as a live account-wide answer, a fresh grant keeping an id and a bounded name of its
   giver and nothing else of a profile, and when an ended grant can be deleted.
-- `admin-owner-grants.test.ts`: the owner's three methods on a real workspace. Who may call them;
+- `admin-owner-grants.test.ts`: the three grant methods on a real workspace. Who may call them
+  (the owner, a collaborator who can edit, neither one who only uses a gadget nor any where only
+  the owner adds people), and who a grant then names;
   giving, renewing under the same id any number of times and ending; a grant given after an end
   taking a new id and the ended record's place; giving refused below `"content"` while ending and
   reading still work; an ended grant deleted after the retention; no admin audit record and
-  nothing else of the workspace written; an approval's grant never read, changed or revealed;
-  and a workspace deleted meanwhile.
+  nothing else of the workspace written; an approval's grant never read, changed or revealed; a
+  workspace deleted meanwhile; and a grant given with a feedback report, the owner's or a
+  collaborator's own, through its renewal, its end and its replacement.
 - `admin-account-grant.test.ts`: the account-wide grant. One record, renewed under its id without
   a bound, replaced once ended; refused below `"content"` while ending still works; what a
-  workspace is answered; and no admin audit record.
+  workspace is answered; no admin audit record; and its link to feedback reports, a failed link
+  included.
 - `admin-access.test.ts` also covers the cap's third level and what is not a level, the content
-  refusal (`adminContentRefusal()`), `namedUser()` and the `...HoldsContent` predicates.
+  refusal (`adminContentRefusal()`), `namedUser()`, the `...HoldsContent` predicates, and the
+  feedback reports' floor.
 - `admin-content-requests.test.ts`: the store of content access requests. A request and a denial
   recorded before they are stored; one pending request per workspace and the deployment-wide cap;
   the claim of an approval, once, refused to the requester (two casings of one admin included)
@@ -1555,6 +1656,8 @@ Grants and content reads add these, in the same directory:
   names that differ only by the case of ASCII letters are one admin.
 - `git-cache.test.ts` also covers `readLocalFileAtCommit()`: text, a stream for a large file or
   one that is not text, a symlink and a submodule, and never a pull.
+
+The feedback report suites are listed in [feedback-reports.md](feedback-reports.md#code-and-tests).
 
 Integration suites, in `packages/integration-tests/__tests__/`:
 
@@ -1604,8 +1707,9 @@ Integration suites, in `packages/integration-tests/__tests__/`:
   nothing changing when the record cannot be written; every action as its operation,
   and anything else refused; a workspace that is gone; and every write refused once a redeploy
   leaves `ADMIN_WORKSPACE_WRITES` unset.
-- `admin-gatekeeper.test.ts`: the admin connection end to end, as [Through an
-  agent](#through-an-agent) describes it ([integration-testing.md](integration-testing.md#the-admin-connection)).
+- `admin-gatekeeper.test.ts` and `admin-gatekeeper-actions.test.ts`: the admin connection end to
+  end, its reads and its write, as [Through an agent](#through-an-agent) describes it
+  ([integration-testing.md](integration-testing.md#the-admin-connection)).
 
 The integration suite reaches Durable Object storage directly (see
 [integration-testing.md](integration-testing.md#reaching-a-durable-objects-storage-from-a-test)): it
@@ -1628,5 +1732,5 @@ Frontend suites, in `packages/workshop-frontend/src/`:
   holds requests and not otherwise, Retry keeping focus while it lists them again, and the count of
   content reads leaving the Pending filter.
 
-The CLI's suites, in `packages/api-cli/`, pin the `cf-os api` commands for grants and content
-reads, and `--out <file>` saving the byte stream a result holds inside it.
+The CLI's suites, in `packages/api-cli/`, pin the `cf-os api` commands for grants, content reads
+and feedback reports, and `--out <file>` saving the byte stream a result holds inside it.

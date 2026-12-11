@@ -185,7 +185,8 @@ The compensating controls are:
   returning nothing;
 - `ADMIN_AUDIT_RETENTION_MIN_DAYS` sets a floor on how long those records are kept. They include
   every content read, with its grant's id. An owner's grant itself is the owner's record and is
-  not among them.
+  not among them. Feedback reports have a floor of their own, `FEEDBACK_REPORT_RETENTION_MIN_DAYS`
+  (see [feedback-reports.md](feedback-reports.md#retention)).
 
 An admin write (`AdminApi.writeWorkspace()`, run by
 `OverseerDurableObject.applyAdminWrite()`) also runs without the admin being verified as an
@@ -1193,6 +1194,8 @@ The gatekeeper's side of the contract (ID rules and limits, `verifyObserverAcces
   id, account and watermark, the choice was not denied meanwhile, and they are still "build",
   advances the watermark to the batch's end; a record changed meanwhile ends the check
   unrecorded, and the handoff judges the record as it now stands.
+  The admin connection's hook deliveries (a watcher of feedback reports) report `global` and the
+  restricted-data flag, as its reads do, and the Workshop fires them under `ADMIN_CONNECTION_ID`.
   A connection whose verifier the Workshop mints (the admin connection) is also checked locally at
   every handoff, watermark current or not: it admits deployment admins only, so one no longer an
   admin is sent nothing, with nothing marked.

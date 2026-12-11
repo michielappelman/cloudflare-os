@@ -974,6 +974,21 @@ describe('AdminAuditPanel', () => {
       expect(detail(restart, 'Via')).toBe('CLI')
     })
 
+    it('marks a write asked for through the admin connection, naming its workspace', async () => {
+      const admin = fakeAdmin()
+      const agent = { workspaceId: 'ws-triage' }
+      admin.listAdminAudit.mockResolvedValue(testPage([
+        writeRecord({ via: 'gatekeeper', agent }),
+        writeRecord(),
+      ]))
+      await render(settingsWith(), admin)
+
+      const kinds = logRows().map((row) => row.querySelectorAll('td')[4].textContent)
+      expect(kinds).toEqual(['Workspace writeAdmin connection', 'Workspace write'])
+      expect(detail(await expand(0), 'Source workspace')).toBe('ws-triage')
+      expect(detail(await expand(1), 'Source workspace')).toBeNull()
+    })
+
     it('filters by kind, which the log asks the server for as it is', async () => {
       const { listAdminAudit, onFilterChange } = await render()
 
@@ -1760,7 +1775,7 @@ describe('AdminAuditPanel', () => {
 
       expect(card('Inspection access').textContent).toContain(
         'Content lets an admin also read what Metadata withholds of a workspace, but only under a live ' +
-          'grant: one the workspace’s owner gave, or one a second admin approved. Never ' +
+          'grant: one its owner or someone who can edit it gave, or one a second admin approved. Never ' +
           'without one. Each such read is recorded here with the grant it ran under.')
     })
 
