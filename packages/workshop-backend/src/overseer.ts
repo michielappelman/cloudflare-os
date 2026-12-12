@@ -43,7 +43,7 @@ import {
   type GadgetRecord, type GatekeeperCaller, type PendingUserUpdate,
   type GatekeeperClass, type GatekeeperRecord, type ObserverRecord, type OverseerStorage,
   isChatParticipation, type StoredAssistantMessage, type StoredChatMessage, type StoredChatMetadata,
-  type WorkpieceRecord, type WorktreeRecord,
+  type StoredActionDescription, type WorkpieceRecord, type WorktreeRecord,
 } from "./storage-schema/overseer-storage";
 import type { UserAiModelRecord, WorkspaceOutputEntry } from "./storage-schema/user-storage";
 import {
@@ -7483,18 +7483,26 @@ class OverseerImpl implements AgentHooks {
     }));
   }
 
-  // The rule `record` may be applied under: the one a user enabled for its kind of action on its
-  // connection (see setAutoApprovedActionKind), while its chat's mode is Review and the workspace
-  // holds no restricted data, which suspends rules.
+  // The rule `record` may be applied under while its chat's mode is Review (see #ruleFor).
   #reviewRule(record: ActionRecord & {type: "action"}): AutoApproveTagRecord | undefined {
     let chatId = record.caller.from !== "hook" ? record.caller.chatId : undefined;
     let meta = chatId === undefined ? undefined : this.storage.chatMeta.get(chatId);
-    let tag = record.description.actionKind?.tag;
-    if (!meta || tag === undefined || this.chatMode(meta) !== "review" ||
+    if (!meta || this.chatMode(meta) !== "review") return undefined;
+    return this.#ruleFor(record.gatekeeperId, record.description);
+  }
+
+  // The rule a user enabled for `description`'s kind of action on connection `gatekeeperId` (see
+  // setAutoApprovedActionKind), for an action its author judged auto-approvable, unless the
+  // workspace holds restricted data, which suspends rules.
+  #ruleFor(gatekeeperId: number,
+           description: Pick<StoredActionDescription, "actionKind" | "autoApprovable">)
+      : AutoApproveTagRecord | undefined {
+    let tag = description.actionKind?.tag;
+    if (tag === undefined || description.autoApprovable !== true ||
         this.storage.containsRestrictedData.get()) {
       return undefined;
     }
-    return this.storage.autoApproveTags.get(`${record.gatekeeperId}:${tag}`);
+    return this.storage.autoApproveTags.get(`${gatekeeperId}:${tag}`);
   }
 
   // Whether `record` may be applied without a person: a chat's action that its author judged
@@ -7998,7 +8006,7 @@ class OverseerImpl implements AgentHooks {
   // (ActionRecord.heldForReview), until a user decides it, and
   // behind one that failed to apply, which the next apply on the connection retries (see
   // #applyStaged). One a user accepted on the connection's resource while it was unsaved applies
-  // as approved by them (ActionRecord.accepted).
+  // as approved by them (ActionRecord.accepted), and one a rule covers (#ruleFor) as its enabler.
   //
   // On a connection whose resource is unsaved, each is accepted instead, and staging holds it,
   // with what was accepted already, until the save (see applyActionList).
@@ -8014,12 +8022,18 @@ class OverseerImpl implements AgentHooks {
             this.#deciding.has(record.id))) {
       return items;
     }
+    // Whether staging holds `record` (ActionRecord.heldForReview): not once it is accepted.
+    let held = (record: ActionRecord & {type: "action"}) => !record.accepted &&
+        (record.heldForReview === true || (record.heldForReview === "unlessRule" &&
+            !this.#ruleFor(gatekeeperId, record.description)));
     for (let record of this.#branchList(gatekeeperId, null, true)) {
-      if (this.#deciding.has(record.id) || record.heldForReview) break;
+      if (this.#deciding.has(record.id) || held(record)) break;
       if (this.#awaitsSave(record)) continue;
       items.push({
-        record, resolvedBy: record.accepted?.by ?? this.#owner,
-        autoApproved: record.accepted?.autoApproved ?? true, eligible: () => !restricted(),
+        record, resolvedBy: record.accepted?.by ??
+            this.#ruleFor(gatekeeperId, record.description)?.enabledBy ?? this.#owner,
+        autoApproved: record.accepted?.autoApproved ?? true,
+        eligible: () => !restricted() && !held(record),
       });
     }
     return items;
@@ -9268,10 +9282,12 @@ class OverseerImpl implements AgentHooks {
       type: "action",
       description,
       // A mainline gadget's action would apply at once as the owner (see #stagedRun), which a
-      // "use" collaborator using the gadget is not, so it waits for a user who may apply it.
+      // "use" collaborator using the gadget is not, so it waits for a user who may apply it,
+      // unless a rule covers it, for as long as one does.
       ...(caller.from === "gadget" && branchOf(caller) === null &&
           this.#usedByCollaborator(caller.gadgetId ?? this.defaultGadgetId)
-          ? {heldForReview: true as const} : {}),
+          ? {heldForReview: this.#ruleFor(gatekeeperId, description) ? "unlessRule" : true} as const
+          : {}),
     };
 
     // The marking walk stamps the verified push closure "pending push" -- the read grant that
@@ -12073,11 +12089,14 @@ class OverseerImpl implements AgentHooks {
       // This edge is exported, so it can serve as the blueprint binding for its target in spawner
       // env references. Registered here rather than in a pass over all edges, so that a dropped
       // edge (dangling, ambient, or legacy `included: false`) never lends its name to an env entry.
+      // An agent spawner's edge lends none either: instantiation creates spawners only after the
+      // bindings their envs resolve against, so an env entry naming one could never resolve.
       // Take the lexicographically lowest exported name (not the first in `bindings` order), so
       // renaming an alias away and back yields identical metadata. Note a blueprint published
       // while another alias was lowest will be flagged as unpublished once after this change.
       let prevEdgeName = edgeNameByTarget.get(edge.target);
-      if (prevEdgeName === undefined || bindingName < prevEdgeName) {
+      if (spec.type !== "agentSpawner" &&
+          (prevEdgeName === undefined || bindingName < prevEdgeName)) {
         edgeNameByTarget.set(edge.target, bindingName);
       }
 
@@ -12132,20 +12151,15 @@ class OverseerImpl implements AgentHooks {
           env[envName] = {type: "binding", name: edgeName};
           continue;
         }
-        if (this.storage.gadgets.get(target)) {
-          throw new Error(`Cannot create a blueprint: agent spawner binding "${bindingName}" ` +
-              `gives its agents access to another gadget ("${envName}"), which blueprints ` +
-              `cannot express yet.`);
-        }
+        // An entry the blueprint cannot carry is left out, rather than refusing the blueprint over
+        // the publisher's workspace. That is what the gadget's own bindings leave out (above):
+        // another gadget, a removed resource, the admin connection (this deployment's) and an
+        // ambient resource (the publisher's own account). It is also another agent spawner, which
+        // the gadget keeps a binding to but an env cannot name (see edgeNameByTarget). An
+        // installed spawner's agents get none of these until its installer gives them.
         let targetGk = this.storage.gatekeepers.get(target);
-        if (!targetGk) {
-          throw new Error(`Cannot create a blueprint: agent spawner binding "${bindingName}" ` +
-              `gives its agents access to a resource ("${envName}") that no longer exists. ` +
-              `Remove it from the spawner's configuration first.`);
-        }
+        if (!targetGk) continue;
         let targetSpec = targetGk.creationSpec;
-        // Left out as the gadget's own binding to it is (above): an installed spawner gets none.
-        if (targetSpec.type === "admin") continue;
         if (targetSpec.type === "gatekeeper" || targetSpec.type === "aiModel") {
           // Synthesize a spawner-only binding, named after the spawner env name (suffixed if an
           // edge already claims it), described from the target's own creation spec.
@@ -12175,10 +12189,6 @@ class OverseerImpl implements AgentHooks {
           // targeting the same workpiece references it instead of synthesizing a duplicate.
           edgeNameByTarget.set(target, synthName);
           env[envName] = {type: "binding", name: synthName};
-        } else {
-          throw new Error(`Cannot create a blueprint: agent spawner binding "${bindingName}" ` +
-              `gives its agents access to a resource ("${envName}") of a kind that blueprints ` +
-              `cannot express.`);
         }
       }
 
@@ -12482,21 +12492,12 @@ class OverseerImpl implements AgentHooks {
   // Whether the gadget's bindings, as updateBlueprint() would collect them now, differ from the
   // ones the blueprint last published (`published.bindings`, or on a record without it,
   // `metadata.bindings`). Compared as canonical JSON, so the order bindings and
-  // their fields were written in does not count. Bindings that cannot be collected (as a spawner
-  // binding blueprints cannot express) could not be published either, so they count as none,
-  // and are only logged: this runs in the flush that pushes the code flag too.
+  // their fields were written in does not count.
   #hasUnpublishedBindings(record: BlueprintGadgetRecord): boolean {
     let gadgetId = record.gadgetId ?? this.defaultGadgetId;
     if (gadgetId === undefined || this.storage.gadgets.get(gadgetId)?.type !== "gadget") return false;
-    try {
-      return canonicalJson(this.collectBindingMetadata(gadgetId)) !==
-          canonicalJson((record.published ?? record.metadata).bindings);
-    } catch (error) {
-      this.logger.warn("failed to collect blueprint bindings", {
-        event: "blueprint.bindings.collect.failed", gadgetId: this.ctx.id.toString(), error,
-      });
-      return false;
-    }
+    return canonicalJson(this.collectBindingMetadata(gadgetId)) !==
+        canonicalJson((record.published ?? record.metadata).bindings);
   }
 
   // Whether each blueprint published from here has unpublished changes is mirrored into the
@@ -16909,7 +16910,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
   }
 
   // Stores an auto-approval rule for `actionKind` on the given gatekeeper, with the kind's display
-  // label. It covers actions in chats in Review (see #reviewRule).
+  // label. It covers actions in chats in Review (see #reviewRule), and a shared gadget's staged
+  // ones (see submitAction).
   async setAutoApprovedActionKind(gatekeeperId: WorkpieceId, actionKind: ActionKind)
       : Promise<void> {
     let gatekeeper = this.impl.storage.gatekeepers.get(gatekeeperId);
