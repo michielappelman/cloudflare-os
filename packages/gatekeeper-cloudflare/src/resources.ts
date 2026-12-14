@@ -2,6 +2,8 @@ import type { SupportedResource } from "@gadgets/workshop-shared/gatekeeper";
 import { formatSubresourceId, parseSubresourceId } from "@gadgets/gatekeeper-kit/subresource-ids";
 
 const OBSERVABILITY_SCOPE = "workers-observability.read";
+// Includes the script analytics permission used by per-Worker IAM, without script source access.
+const WORKERS_METADATA_READ_SCOPE = "workers-scripts.metadata_read";
 const DASHBOARD_ORIGIN = "https://dash.cloudflare.com";
 const ACCOUNT_ID_PATTERN = /^[a-f\d]{32}$/i;
 // How assertCloudflareAccountId spells an account ID, the only spelling a subresource ID may use.
@@ -184,7 +186,7 @@ export function observabilityScopesForResources(resourceUrlPatterns?: string[]):
   }
   return resourceUrlPatterns === undefined
       || resourceUrlPatterns.some(pattern => OBSERVABILITY_PATTERNS.has(pattern))
-    ? [OBSERVABILITY_SCOPE]
+    ? [OBSERVABILITY_SCOPE, WORKERS_METADATA_READ_SCOPE]
     : [];
 }
 
@@ -205,9 +207,11 @@ export function apiScopesForResources(resourceUrlPatterns: string[] | undefined,
 }
 
 export function grantedObservabilityResourcePatterns(scopes: string[]): string[] {
-  return scopes.includes(OBSERVABILITY_SCOPE)
-    ? OBSERVABILITY_RESOURCES.map(resource => resource.urlPattern)
-    : [];
+  if (!scopes.includes(OBSERVABILITY_SCOPE)) return [];
+  // Legacy grants still cover account observability; Worker bindings need fresh consent.
+  return scopes.includes(WORKERS_METADATA_READ_SCOPE)
+    ? [...RESOURCE_PATTERNS]
+    : [ACCOUNT_OBSERVABILITY_RESOURCE.urlPattern];
 }
 
 /** The API resource patterns a grant covers. */
