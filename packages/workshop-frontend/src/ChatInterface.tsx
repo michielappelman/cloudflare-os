@@ -153,6 +153,7 @@ import { safeExternalUrl } from "./utils/safeExternalUrl";
 import { useAuthenticatedApi } from "./AuthContext";
 import { useVendorBranding } from "./useVendorBranding";
 import { useGatekeeperVendors } from "./useGatekeeperVendors";
+import { useOverseerConnectWarning } from "./features/sharing/connectAccessWarning";
 import { findResourceType, type ActionKind } from "@gadgets/workshop-shared/gatekeeper";
 import OutOfCreditsModal from "./components/billing/OutOfCreditsModal";
 import { formatFullTimestamp } from "./utils/formatTimestamp";
@@ -4833,6 +4834,29 @@ function ChatInterface({
 
   // What each resource this chat created is, from the call that created it, for its card.
   const vendors = useGatekeeperVendors(authenticatedApi);
+  const isOwnerOnlyConnectionRequest = useCallback(
+    (msg: AiChatMessage & { type: "connectionRequest" }) => {
+      const vendor = vendors.find((candidate) => candidate.id === msg.vendorId);
+      return vendor
+        ? findResourceType(vendor.supportedResources, msg.resourceTypeId, msg.resourceUrlPattern)?.ownerOnly === true
+        : false;
+    },
+    [vendors],
+  );
+  const pendingOwnerOnlyRequest = currentMessages.find(
+    (msg): msg is AiChatMessage & { type: "connectionRequest" } =>
+      msg.type === "connectionRequest" && msg.state === "pending" && isOwnerOnlyConnectionRequest(msg),
+  );
+  const ownerOnlyConnectionWarning = useOverseerConnectWarning({
+    overseer,
+    viewerId: isCurrentUserConfirmed ? currentUser?.id : undefined,
+    candidate: pendingOwnerOnlyRequest && {
+      vendorId: pendingOwnerOnlyRequest.vendorId,
+      resourceTypeId: pendingOwnerOnlyRequest.resourceTypeId,
+      urlPattern: pendingOwnerOnlyRequest.resourceUrlPattern,
+    },
+    ownerOnly: pendingOwnerOnlyRequest !== undefined,
+  });
   const createdResourceKinds = useMemo(() => {
     const kinds = new Map<WorkpieceId, CreatedResourceKind>();
     for (const msg of currentMessages) {
@@ -6046,6 +6070,7 @@ function ChatInterface({
           {/* Attachments and pending resource operations belong to this workspace's composer. */}
           <ChatComposer
             key={workspaceId}
+            overseer={overseer}
             ownsWorkspace={ownsWorkspace}
             createCapsuleGatekeeper={(accountId, url) =>
               newCapsuleGatekeeper(overseer, accountId, url)
@@ -6810,6 +6835,7 @@ function ChatInterface({
                           <ConnectionRequestCard
                             request={msg}
                             processing={processingConnections.has(msg.requestId)}
+                            warning={ownerOnlyConnectionWarning && isOwnerOnlyConnectionRequest(msg) ? ownerOnlyConnectionWarning : undefined}
                             onSetUp={() => handleAcceptConnection(msg)}
                             onDeny={() => handleDenyConnection(msg.requestId)}
                           />
@@ -7168,6 +7194,7 @@ function ChatInterface({
                   {/* Remount all transient composer state when the conversation changes. */}
                   <ChatComposer
                     key={`${workspaceId}:${selectedChatId}`}
+                    overseer={overseer}
                     ownsWorkspace={ownsWorkspace}
                     chatKey={selectedChatId}
                     createCapsuleGatekeeper={(accountId, url) =>
@@ -7365,6 +7392,7 @@ function ChatInterface({
         open={connectionAccept !== null}
         onClose={() => closeConnectionAccept(connectionAccept?.requestId)}
         getOverseer={getOverseer}
+        overseer={overseer}
         onCreated={(gk, id) => handleConnectionCreated(connectionAccept, gk, id)}
         initialVendorId={connectionAccept?.vendorId}
         initialResourceUrl={connectionAccept?.resourceUrl}
