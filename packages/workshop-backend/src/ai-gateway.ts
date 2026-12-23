@@ -21,7 +21,7 @@ const QUICK_MODEL_ID = "@cf/google/gemma-4-26b-a4b-it";
  * Ollama has none, so a model added under it could never run.
  */
 const GATEWAY_PROVIDERS: ReadonlySet<string> = new Set<AiModelProvider>([
-  "anthropic", "openai", "google", "cloudflare", "cloudflare-auto-router",
+  "anthropic", "openai", "google", "mistral", "cloudflare", "cloudflare-auto-router",
 ]);
 
 /** The providers a model may be added under: the gateway's, less Auto Router's, which has one. */
@@ -161,7 +161,8 @@ export function getAiGatewayConfig(env: Cloudflare.Env): AiGatewayConfig | null 
  * How AI Gateway names each provider Auto Router routes to: in its `cf-aig-allowed-providers`
  * header, and as the prefix of the provider's models in `cf-aig-allowed-models` (Workers AI
  * models keep their own `@cf/` names there). Google is absent because the router's pool holds no
- * Google models, and Ollama because the gateway serves none.
+ * Google models, Mistral because it holds no Mistral ones, and Ollama because the gateway serves
+ * none.
  */
 export const AUTO_ROUTER_PROVIDER_NAMES:
     Partial<Record<AiModelProvider, { header: string; prefix: string }>> = {

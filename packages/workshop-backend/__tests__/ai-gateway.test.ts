@@ -321,7 +321,7 @@ describe("GatewayModels", () => {
       ...Object.keys(SUGGESTED_MODELS.cloudflare),
     ]);
     expect(models.providerSettings.map(({ provider }) => provider)).toEqual(
-        ["openai", "anthropic", "cloudflare-auto-router", "cloudflare", "google"]);
+        ["openai", "anthropic", "cloudflare-auto-router", "cloudflare", "google", "mistral"]);
     expect(models.addableProviders).toEqual(["openai", "anthropic", "cloudflare"]);
   });
 
@@ -609,7 +609,7 @@ describe("GatewayModels", () => {
 
   it("names the providers a model may be added under, in catalog order", () => {
     // The gateway enables ollama here, but does not serve it.
-    const models = gatewayModels({}, "openai,ollama,anthropic,mistral");
+    const models = gatewayModels({}, "openai,ollama,anthropic,nonesuch");
     expect(models.addableProviders).toEqual(
         Object.keys(SUGGESTED_MODELS).filter(p => p === "openai" || p === "anthropic"));
     expect(models.addableProviders).toHaveLength(2);
@@ -632,8 +632,8 @@ describe("GatewayModels", () => {
     });
 
     it.each([
-      ["an unknown provider", { ...NEW, provider: "mistral" },
-        'Provider "mistral" is not served through AI Gateway.'],
+      ["an unknown provider", { ...NEW, provider: "nonesuch" },
+        'Provider "nonesuch" is not served through AI Gateway.'],
       ["an inherited provider name", { ...NEW, provider: "__proto__" },
         'Provider "__proto__" is not served through AI Gateway.'],
       ["a provider the gateway enables but can't serve", { ...NEW, provider: "ollama" },
@@ -658,13 +658,14 @@ describe("GatewayModels", () => {
   });
 
   describe("providers", () => {
-    const CATALOG_ORDER = ["cloudflare-auto-router", "cloudflare", "anthropic", "openai", "google"];
+    const CATALOG_ORDER =
+        ["cloudflare-auto-router", "cloudflare", "anthropic", "openai", "google", "mistral"];
     const GEMINI = "gemini-4-neon";
     it("enables the environment's, and the ones an admin added that the gateway serves", () => {
       expect([...gatewayModels({}, "anthropic").providers]).toEqual(["anthropic"]);
       // Neither ollama, which has no gateway route, nor a name that is no provider's.
       const models = gatewayModels({
-        addedProviders: ["openai", "ollama", "mistral", "constructor"] as AiModelProvider[],
+        addedProviders: ["openai", "ollama", "nonesuch", "constructor"] as AiModelProvider[],
       }, "anthropic");
       expect([...models.providers]).toEqual(["anthropic", "openai"]);
       expect(models.providerSettings.map(({ provider }) => provider)).toEqual(CATALOG_ORDER);
@@ -706,11 +707,12 @@ describe("GatewayModels", () => {
             { provider: "anthropic", enabledBy: "environment" },
             { provider: "openai" },
             { provider: "google", enabledBy: "admin" },
+            { provider: "mistral" },
           ]);
       // The environment's listing comes first, so a provider it lists can't be turned off.
       expect(gatewayModels({ addedProviders: ["anthropic", "cloudflare"] }, "anthropic")
           .providerSettings.map(({ enabledBy }) => enabledBy))
-          .toEqual([undefined, "admin", "environment", undefined, undefined]);
+          .toEqual([undefined, "admin", "environment", undefined, undefined, undefined]);
     });
 
     it("builds with google enabled by an admin on a deployment that has no token", async () => {

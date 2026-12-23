@@ -5124,7 +5124,8 @@ export type CloudflareAccountOption = {
  * model behind each request (see AUTO_ROUTER_MODEL_ID); it exists only inside a gateway.
  */
 export type AiModelProvider =
-    "openai" | "anthropic" | "google" | "cloudflare" | "ollama" | "cloudflare-auto-router";
+    "openai" | "anthropic" | "google" | "mistral" | "cloudflare" | "ollama" |
+    "cloudflare-auto-router";
 
 /** The model ID of AI Gateway's Auto Router, the one model of "cloudflare-auto-router". */
 export const AUTO_ROUTER_MODEL_ID = "cloudflare/auto";
@@ -5381,8 +5382,8 @@ export type AiModelConfig = {
 
   /**
    * Secret API token for the respective provider, for billing purposes. For providers "anthropic",
-   * "openai", and "ollama", an empty token means no key is sent at all, e.g. because a proxy
-   * authenticated through `extraHeaders` supplies its own.
+   * "openai", "mistral", and "ollama", an empty token means no key is sent at all, e.g. because a
+   * proxy authenticated through `extraHeaders` supplies its own.
    *
    * @secret
    */
@@ -5652,6 +5653,12 @@ const SUGGESTED_MODEL_CATALOG = {
   "google": {
     "gemini-4-neon": {name: "Gemini 4 Neon", contextWindow: 1048576},
     "gemini-3.6-flash": {name: "Gemini 3.6 Flash", contextWindow: 1048576, hidden: true},
+  },
+  "mistral": {
+    // The window holds the prompt and the response, so the output limits reserve half of the 256K
+    // a response may have, and leave the rest to the prompt.
+    "mistral-5-nano": {name: "Mistral 5 Nano", contextWindow: 1048576, outputLimit: 131072},
+    "mistral-5-flash": {name: "Mistral 5 Flash", contextWindow: 1048576, outputLimit: 131072},
   },
   "ollama": {
   },

@@ -395,6 +395,7 @@ it("an admin turns on a provider beside the environment's, and tests what one an
     offProvider("cloudflare-auto-router"),
     { provider: "cloudflare", enabledBy: "environment" },
     offProvider("anthropic"), offProvider("openai"), offProvider("google"),
+    offProvider("mistral"),
   ]);
   expect(await api.getAiConfig()).toMatchObject({ enabledProviders: ["cloudflare"] });
   await expect(api.addModel(mine, mineConfig))
@@ -412,6 +413,7 @@ it("an admin turns on a provider beside the environment's, and tests what one an
         offProvider("cloudflare-auto-router"), before.providerSettings[1],
         { provider: "anthropic", enabledBy: "admin" },
         offProvider("openai"), offProvider("google"),
+        offProvider("mistral"),
       ],
       models: on.models,
     });

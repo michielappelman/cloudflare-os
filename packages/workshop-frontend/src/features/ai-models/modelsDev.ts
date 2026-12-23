@@ -22,6 +22,7 @@ const MODELS_DEV_PROVIDER_IDS: Record<AiModelProvider, string | null> = {
   anthropic: 'anthropic',
   openai: 'openai',
   google: 'google',
+  mistral: 'mistral',
   cloudflare: 'cloudflare-workers-ai',
   ollama: null,
   // No model can be added under it: Auto Router is the gateway's one model of its own.

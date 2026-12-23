@@ -41,9 +41,12 @@ function spanName(operation: string, target: string | undefined): string {
   return new TextEncoder().encode(name).length <= 64 ? name : operation;
 }
 
+// The names OpenTelemetry's GenAI conventions give the providers they call something else.
+const PROVIDER_NAMES: Record<string, string> = { google: "gcp.gemini", mistral: "mistral_ai" };
+
 function modelAttributes(model: Model<Api>): Attributes {
   return {
-    "gen_ai.provider.name": model.provider === "google" ? "gcp.gemini" : model.provider,
+    "gen_ai.provider.name": PROVIDER_NAMES[model.provider] ?? model.provider,
     "gen_ai.request.model": model.id,
   };
 }

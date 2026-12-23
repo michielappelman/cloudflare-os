@@ -38,6 +38,7 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
   anthropic: 'sk-ant-...',
   openai: 'sk-...',
   google: 'AIza...',
+  mistral: 'Mistral API key',
   cloudflare: 'Cloudflare API token',
   ollama: '(optional)',
   // Never shown: Auto Router's one model is the deployment's (see AiGatewayInfo.enabledProviders).
@@ -47,7 +48,7 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
 // Providers whose client can send no API key at all, so a proxy that extra headers authenticate
 // can supply its own (AI Gateway only injects a stored key into requests that carry none). Google's
 // SDK always sends a key, and the Workers AI endpoint can't be redirected to a proxy.
-const TOKEN_OPTIONAL_WITH_HEADERS: ReadonlySet<AiModelProvider> = new Set(['anthropic', 'openai'])
+const TOKEN_OPTIONAL_WITH_HEADERS: ReadonlySet<AiModelProvider> = new Set(['anthropic', 'openai', 'mistral'])
 
 const isTokenRequired = (provider: AiModelProvider, headerRows: readonly HeaderRow[]) =>
   provider !== 'ollama' &&

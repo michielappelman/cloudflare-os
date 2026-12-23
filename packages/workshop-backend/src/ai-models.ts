@@ -13,6 +13,7 @@ import { classify as workersAiClassify } from "@earendil-works/pi-ai/api/cloudfl
 import { stream as googleGenerativeAiStream } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { resolveGoogleThinkingLevel, toGoogleThinkingLevel, usesGoogleThinkingLevel }
   from "@earendil-works/pi-ai/api/google-shared";
+import { stream as mistralConversationsStream } from "@earendil-works/pi-ai/api/mistral-conversations";
 import { stream as openaiCompletionsStream } from "@earendil-works/pi-ai/api/openai-completions";
 import { stream as openaiResponsesStream } from "@earendil-works/pi-ai/api/openai-responses";
 import { clampThinkingBudgetToAnswerRoom, thinkingBudgetForLevel }
@@ -22,6 +23,7 @@ import {
   CLOUDFLARE_WORKERS_AI_CLASSIFIER_MODELS, CLOUDFLARE_WORKERS_AI_MODELS,
 } from "@earendil-works/pi-ai/providers/cloudflare-workers-ai.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
+import { MISTRAL_MODELS } from "@earendil-works/pi-ai/providers/mistral.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { ApprovalQueue, Gatekeeper, ResourceDescription, stripTrailingSlashes } from '@gadgets/workshop-shared/gatekeeper';
 import { LanguageModelBinding } from "./ai-model-binding";
@@ -205,6 +207,7 @@ const API_STREAMS: Record<string, StreamFunction<Api, SimpleStreamOptions>> = {
   "openai-responses": openaiResponsesStream as StreamFunction<Api, SimpleStreamOptions>,
   "openai-completions": openaiCompletionsStream as StreamFunction<Api, SimpleStreamOptions>,
   "google-generative-ai": googleGenerativeAiStream as StreamFunction<Api, SimpleStreamOptions>,
+  "mistral-conversations": mistralConversationsStream as StreamFunction<Api, SimpleStreamOptions>,
 };
 
 const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -220,6 +223,7 @@ const CATALOGS: Partial<Record<AiModelProvider, Record<string, Model<Api>>>> = {
   anthropic: ANTHROPIC_MODELS,
   openai: OPENAI_MODELS,
   google: GOOGLE_MODELS,
+  mistral: MISTRAL_MODELS,
   cloudflare: CLOUDFLARE_WORKERS_AI_MODELS,
 };
 
@@ -275,12 +279,13 @@ function gatewayCatalogModel(config: AiModelConfig): CatalogEntry | undefined {
     // pi offers "xhigh" and "max" only where they are mapped, so each maps to its own name, or
     // to "high" on Gemini, where pi takes no higher level. pi sends Workers AI no effort for an
     // "off" that is not mapped, which leaves the model reasoning, so there it maps to "none",
-    // which is what the Workers AI models that stop reasoning are sent.
+    // which is what the Workers AI models that stop reasoning are sent. Mistral takes the same.
     entry.thinkingLevelMap = Object.fromEntries(REASONING_LEVELS.map(level => {
       let wire = like?.thinkingLevelMap?.[level];
       return [level, !reasoningLevels.includes(level) ? null :
           typeof wire === "string" ? wire :
-          level === "off" && config.provider === "cloudflare" ? "none" :
+          level === "off" && (config.provider === "cloudflare" || config.provider === "mistral")
+              ? "none" :
           level !== "xhigh" && level !== "max" ? undefined :
           config.provider === "google" ? "high" : level];
     }));
@@ -315,6 +320,26 @@ function workersAiCompat(catalog: CatalogEntry | undefined): OpenAICompletionsCo
     // pi assumes that nothing behind an AI Gateway host takes a reasoning effort, which the
     // workers-ai route does. It only matters once a request has an effort to send.
     supportsReasoningEffort: true,
+  };
+}
+
+// The descriptor of a Mistral model behind `baseUrl`, to which pi adds /v1/chat/completions. A model
+// pi does not know is taken for one that reads text alone and does no reasoning, since Mistral
+// rejects a request that asks a model for what it lacks.
+function mistralModel(
+    config: AiModelConfig, catalog: CatalogEntry | undefined, baseUrl: string): Model<Api> {
+  return {
+    id: config.model,
+    name: catalog?.name ?? config.model,
+    api: "mistral-conversations",
+    provider: "mistral",
+    baseUrl,
+    reasoning: catalog?.reasoning ?? false,
+    input: catalog?.input ?? ["text"],
+    cost: catalog?.cost ?? ZERO_COST,
+    ...modelTokenWindow(config, catalog),
+    thinkingLevelMap: catalog?.thinkingLevelMap,
+    compat: catalog?.compat,
   };
 }
 
@@ -382,6 +407,8 @@ function gatewayNativeModel(config: AiModelConfig, gatewayUrl: string): Model<Ap
         ...window,
         thinkingLevelMap: catalog?.thinkingLevelMap,
       };
+    case "mistral":
+      return mistralModel(config, catalog, `${gatewayUrl}/mistral`);
     case "cloudflare":
       // Workers AI's own OpenAI-compatible endpoint, exposed through the gateway's workers-ai
       // route. This is Workers AI's native chat API (the same surface as its direct
@@ -505,6 +532,12 @@ function reasoningOptions(model: Model<Api>, level: ReasoningLevel, maxTokens: n
     case "openai-completions":
       // With no effort, pi sends the model's own "off".
       return clamped === "off" ? {} : { reasoningEffort: clamped };
+    case "mistral-conversations": {
+      // pi sends the effort as it is given, so the model's own name for the level is looked up
+      // here. Without one for "off", nothing is sent.
+      let effort = model.thinkingLevelMap?.[clamped] ?? (clamped === "off" ? undefined : clamped);
+      return model.reasoning && effort !== undefined ? { reasoningEffort: effort } : {};
+    }
     case "google-generative-ai": {
       if (clamped === "off") return { thinking: { enabled: false } };
       // pi tells from a Gemini model's ID whether it takes a level or a token budget, so a model
@@ -609,8 +642,9 @@ function makeHandle(args: HandleArgs): ModelHandle {
         // either with a quick request. Managed-effort Anthropic models must use adaptive
         // thinking, so select their lowest effort; other Anthropic models disable it (or omit
         // the unsupported off setting). For OpenAI Responses, passing no reasoningEffort disables
-        // reasoning. Workers AI's Gemma 4 26B enables thinking by default and ignores
-        // `reasoning_effort: "none"`, so disable it via pi's `samplingParams`.
+        // reasoning. Mistral is asked for the least the model takes. Workers AI's Gemma 4 26B
+        // enables thinking by default and ignores `reasoning_effort: "none"`, so disable it via
+        // pi's `samplingParams`.
         ...(thinking
             ? (args.reasoning === undefined
                 ? apiExtras
@@ -618,6 +652,8 @@ function makeHandle(args: HandleArgs): ModelHandle {
             : args.model.api === "anthropic-messages"
                 ? (anthropicCompat?.supportsMidConvoEffort === true
                     ? { effort: "low" } : { thinkingEnabled: false })
+                : args.model.api === "mistral-conversations"
+                ? reasoningOptions(args.model, "off", options.maxTokens)
                 : args.model.provider === "cloudflare-workers-ai" &&
                     args.model.id === "@cf/google/gemma-4-26b-a4b-it"
                     ? { samplingParams: { chat_template_kwargs: { enable_thinking: false } } }
@@ -894,6 +930,13 @@ export function getModel(env: Cloudflare.Env, config: AiModelConfig,
   return getModelDirect(config, options.sessionAffinity);
 }
 
+// pi's Google and Mistral adapters check for a non-empty apiKey before dispatch, where the others
+// accept `cf-aig-authorization` in its place. The null `x-goog-api-key` and `Authorization` headers
+// of a gateway request strip what they derive from it, so that AI Gateway adds its stored key.
+function placeholderKey(config: AiModelConfig): Pick<HandleArgs, "apiKey"> {
+  return config.provider === "google" || config.provider === "mistral" ? { apiKey: "unused" } : {};
+}
+
 // Route inference through the user's own account (unified billing) via their account's default AI
 // Gateway. Supports every provider AI Gateway serves, including Workers AI. Billed to the
 // user's Cloudflare credits; no provider API key required.
@@ -915,9 +958,7 @@ function getModelViaUserGateway(
   }
   return makeHandle({
     model,
-    // pi's Google adapter checks for a non-empty apiKey before dispatch;
-    // `"x-goog-api-key": null` strips the header @google/genai derives from it.
-    ...(config.provider === "google" ? { apiKey: "unused" } : {}),
+    ...placeholderKey(config),
     headers: {
       "cf-aig-authorization": `Bearer ${userGateway.apiKey}`,
       Authorization: null,
@@ -1068,10 +1109,7 @@ function getModelViaGateway(
 
   return makeHandle({
     model,
-    // pi's Google adapter checks for a non-empty apiKey before dispatch;
-    // `"x-goog-api-key": null` in gatewayAuthHeaders strips the header
-    // @google/genai derives from it before the request reaches AI Gateway.
-    ...(config.provider === "google" ? { apiKey: "unused" } : {}),
+    ...placeholderKey(config),
     headers: gatewayAuthHeaders,
     ...(binding ? { fetch: bindingFetch(binding) } : {}),
     gatewayMetadata: metadata,
@@ -1157,6 +1195,12 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
         // with no way to suppress it (an extra header of that name replaces it, though).
         apiKey: config.apiToken,
         headers: config.extraHeaders,
+        sessionAffinity,
+      });
+    case "mistral":
+      return makeHandle({
+        model: mistralModel(config, catalog, config.apiUrl ?? "https://api.mistral.ai"),
+        ...directAuth(config, "Authorization"),
         sessionAffinity,
       });
     case "ollama":

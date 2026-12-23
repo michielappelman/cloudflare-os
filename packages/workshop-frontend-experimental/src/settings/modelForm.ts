@@ -55,6 +55,7 @@ export const PROVIDER_NAMES: Record<AiModelProvider, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   google: 'Google',
+  mistral: 'Mistral',
   cloudflare: 'Cloudflare Workers AI',
   ollama: 'Ollama',
   'cloudflare-auto-router': 'AI Gateway Auto Router',
@@ -97,7 +98,7 @@ export const knownModels = (provider: AiModelProvider, gateway: boolean): { id: 
 
 // Providers that can send no key at all, so that a proxy the extra headers sign in to can add its
 // own. Google's always sends one, and Workers AI cannot be sent to a proxy.
-const KEY_OPTIONAL_WITH_HEADERS: ReadonlySet<AiModelProvider> = new Set(['anthropic', 'openai'])
+const KEY_OPTIONAL_WITH_HEADERS: ReadonlySet<AiModelProvider> = new Set(['anthropic', 'openai', 'mistral'])
 
 /** What the dialog asks for of a provider. */
 export type ProviderFields = {

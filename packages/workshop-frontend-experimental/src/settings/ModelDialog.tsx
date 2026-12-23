@@ -38,6 +38,7 @@ const KEY_PLACEHOLDER: Record<AiModelProvider, string> = {
   anthropic: 'sk-ant-…',
   openai: 'sk-…',
   google: 'AIza…',
+  mistral: 'API key',
   cloudflare: 'API token',
   ollama: 'Optional',
   'cloudflare-auto-router': '',

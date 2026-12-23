@@ -57,6 +57,11 @@ CF_AI_GATEWAY_ACCOUNT_ID=...
 CF_AI_GATEWAY_API_TOKEN=...
 ```
 
+The gateway pays for each provider through Unified Billing or with a key stored on it. Mistral
+(`mistral`) is not covered by [Unified
+Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/), so it needs a
+Mistral API key under the gateway's **Provider Keys**, with the `default` alias.
+
 Gateway mode always requires `CF_AI_GATEWAY_ACCOUNT_ID`, plus a transport for gateway requests.
 When the `WORKERS_AI` binding is present, the binding is that transport by default: its requests
 are pre-authenticated in-account, so inference and cost-log reads need no API token. This is only

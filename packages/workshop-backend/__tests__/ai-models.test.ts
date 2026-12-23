@@ -2,7 +2,7 @@ import { z } from "zod";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUTO_ROUTER_MODEL_ID, SUGGESTED_MODELS, type AiChatAuthorInfo, type AiModelConfig,
-  type BuiltInReasoning,
+  type BuiltInReasoning, type ReasoningLevel,
 } from "@gadgets/workshop-shared/api";
 import {
   type AssistantMessage, type ClassifierContext, type Message, type ToolResultMessage,
@@ -1230,6 +1230,11 @@ describe("gateway model reasoning levels", () => {
     ["openai", "gpt-next", OFF_TO_HIGH],
     ["cloudflare", "@cf/test/next", []],
     ["cloudflare", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", []],
+    ["mistral", "mistral-5-nano", ["low", "high", "max"]],
+    ["mistral", "mistral-5-flash", ["low", "high", "max"]],
+    ["mistral", "mistral-large-4", ["low", "medium", "high"]],
+    ["mistral", "mistral-small-2603", ["off", "high"]],
+    ["mistral", "mistral-next", []],
     // AI Gateway serves no such provider.
     ["ollama", "qwen3:8b", []],
   ] as const)("lists the levels %s model %s can be sent", (provider, model, levels) => {
@@ -1258,6 +1263,8 @@ describe("gateway model reasoning levels", () => {
     ["openai", "gpt-5.6-terra", "medium"],
     ["google", "gemini-4-neon", null],
     ["google", "gemini-3.6-flash", null],
+    ["mistral", "mistral-5-nano", null],
+    ["mistral", "mistral-5-flash", null],
     ["cloudflare", "@cf/deepseek-ai/deepseek-v4.1-flash-1017", null],
     ["cloudflare", "@cf/zai-org/glm-5.3", null],
     ["cloudflare", "@cf/cloudflare/clef", null],
@@ -1289,9 +1296,6 @@ describe("gateway model reasoning levels", () => {
     // pi marks GPT-4o as a model that does no reasoning, which it sends no effort.
     ["openai", "gpt-4o", undefined, null],
     ["openai", "gpt-next", "gpt-4o", null],
-    // pi gives GPT-5 Pro "high" alone, so that is the effort in place of "medium".
-    ["openai", "gpt-5-pro", undefined, "high"],
-    ["openai", "gpt-next", "gpt-5-pro", "high"],
     ["cloudflare", "@cf/test/next", undefined, null],
     ["cloudflare", "@cf/test/next", "@cf/thinkingmachines/inkling-2-small", null],
     ["google", "gemini-next", undefined, null],
@@ -1356,6 +1360,65 @@ describe("gateway model reasoning levels", () => {
       "sends Gemini model %s nothing, as its built-in reasoning says", async (model) => {
     expect(gatewayBuiltInReasoning("google", model)).toBeNull();
     expect(await googleThinking(model)).toBeUndefined();
+  });
+
+  describe("for Mistral", () => {
+    const FLASH: GatewayConfig = { provider: "mistral", model: "mistral-5-flash" };
+    const LARGE: GatewayConfig = { provider: "mistral", model: "mistral-large-4" };
+    const SMALL: GatewayConfig = { provider: "mistral", model: "mistral-small-2603" };
+
+    it("sends its native API on every route, leaving the key to the gateway", async () => {
+      for (const [host, gateway, routing] of GATEWAY_ROUTES) {
+        capturedRequests.length = 0;
+        const handle = getModel(gateway, { ...FLASH, apiToken: "" }, INITIATOR, routing);
+        expect(handle.model.api).toBe("mistral-conversations");
+        const request = await captureRequest(handle);
+        const url = new URL(request.url);
+        expect(url.host).toBe(host);
+        expect(url.pathname).toMatch(/\/mistral\/v1\/chat\/completions$/);
+        // A provider credential on the request would be forwarded in place of the stored key.
+        expect(request.headers.get("authorization")).toBeNull();
+        expect(request.headers.get("cf-aig-authorization")).toMatch(/^Bearer /);
+        expect(request.headers.get("cf-aig-metadata")).not.toBeNull();
+        expect(JSON.parse(request.body)).toMatchObject({ model: FLASH.model, stream: true });
+      }
+    });
+
+    it.each([
+      [FLASH, "off", "low"], [FLASH, "high", "high"], [FLASH, "max", "max"],
+      [SMALL, "off", "none"], [SMALL, "high", "high"], [SMALL, undefined, undefined],
+      [LARGE, "off", "low"], [LARGE, "medium", "medium"], [LARGE, "max", "high"],
+      [{ provider: "mistral", model: "mistral-next" }, "high", undefined],
+      [{ provider: "mistral", model: "mistral-next",
+         capabilities: { reasoningLevels: ["off", "high"] } }, "off", "none"],
+    ] as [GatewayConfig, ReasoningLevel | undefined, string | undefined][])(
+        "asks %o at level %s for effort %s", async (config, reasoning, effort) => {
+      expect((await parsed({ ...config, reasoning }) as Record<string, unknown>).reasoning_effort)
+          .toBe(effort);
+    });
+
+    it.each([[SMALL, "none"], [LARGE, "low"], [FLASH, "low"]] as const)(
+        "asks %o for the least it takes on a quick call", async (config, effort) => {
+      const handle = getModel(
+          gatewayEnv, { ...config, apiToken: "", reasoning: "high" }, INITIATOR);
+      const { body } = await captureRequest(handle, { thinking: false });
+      expect(JSON.parse(body).reasoning_effort).toBe(effort);
+    });
+
+    it("reaches Mistral directly with the config's own key", async () => {
+      const direct = env({ CF_AI_GATEWAY: undefined });
+      const request = await captureRequest(
+          getModel(direct, { ...LARGE, apiToken: "mistral-key" }, INITIATOR));
+      expect(request.url).toBe("https://api.mistral.ai/v1/chat/completions");
+      expect(request.headers.get("authorization")).toBe("Bearer mistral-key");
+      capturedRequests.length = 0;
+      const proxied = await captureRequest(getModel(direct, {
+        ...LARGE, apiToken: "", apiUrl: "https://proxy.example.com/mistral",
+        extraHeaders: { "X-Proxy": "yes" },
+      }, INITIATOR));
+      expect(proxied.url).toBe("https://proxy.example.com/mistral/v1/chat/completions");
+      expect(proxied.headers.get("authorization")).toBeNull();
+    });
   });
 
   it("knows a model by an entry of its own, under its own provider", () => {
