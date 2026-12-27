@@ -952,6 +952,9 @@ describe("hooks widen the scope of the gadget they wake", () => {
     // The severed sessions stay live for the reset's delay, and the gatekeeper can fire the
     // just-armed hook immediately -- the inbound delivery route must refuse like every
     // client-reachable one, or the hook writes into a gadget those sessions still read.
+    // The seeded callback is an inert record, where a real read mints a stub to dispose.
+    let hook = { ...impl.storage.boundHooks.get(5), callback: { [Symbol.dispose]() {} } };
+    impl.storage.boundHooks.get = () => hook;
     await expect(instance.startHook(5)).rejects.toThrow(/restarting/);
   }));
 

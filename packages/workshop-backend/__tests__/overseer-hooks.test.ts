@@ -24,7 +24,11 @@ function makeOverseer(
       settleMoves: async () => {},
       sessionWatchers: new SessionWatchers(),
       storage: {
-        boundHooks: { get: () => hook && ({ ...hook, gatekeeperId: 1 }) },
+        // A stored callback is always a stub, which its reader disposes.
+        boundHooks: { get: () => hook && ({
+          ...hook, gatekeeperId: 1,
+          callback: Object.assign(hook.callback ?? {}, { [Symbol.dispose]() {} }),
+        }) },
         gatekeepers: {
           get: () => creationSpec ? { creationSpec } : legacyVendorId && {
             creationSpec: {
