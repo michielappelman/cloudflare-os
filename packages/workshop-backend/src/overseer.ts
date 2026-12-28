@@ -515,16 +515,6 @@ type PreparedScratchWorktree = {
   bindingName: string;
 };
 
-// How long opens leave an ambient capsule alone after its provisioning failed `count` times in a
-// row: a minute, doubling to an hour, of which up to half is taken off at random so workspaces that
-// failed together don't retry together. Only an open retries, so an idle workspace stays asleep.
-const CAPSULE_RETRY_BASE_MS = 60_000;
-const CAPSULE_RETRY_MAX_MS = 60 * 60_000;
-function capsuleRetryDelayMs(count: number): number {
-  let delay = Math.min(CAPSULE_RETRY_BASE_MS * 2 ** (count - 1), CAPSULE_RETRY_MAX_MS);
-  return delay * (1 - Math.random() / 2);
-}
-
 // getAgentCatalog is optional on Gatekeeper; ambient capsules always implement it. After confirming
 // the gatekeeper is an ambient capsule, we view its facet through this derived (Pick + Required)
 // shape to call it — same optional-method-on-a-stub pattern as user.ts's SingletonAccountStub.
@@ -11694,24 +11684,10 @@ class OverseerImpl implements AgentHooks {
   // via setGadgetBinding if the gadget's persistent code needs it. (Most gadgets never call the
   // library programmatically, so a gadget binding would just be noise.) Idempotent:
   // provisioned once per gadget and re-added if missing. Called on open(), before any agent turn.
-  // Opens that overlap share one pass, as two would each find the same capsule missing and add it
-  // twice.
   //
   // The session is reached through the owner's stored connected account, not by asserting the owner's
   // identity to the vendor — so the capability is the account the user actually holds.
-  ensureAmbientCapsules(): Promise<void> {
-    return this.#ensuringAmbientCapsules ??= this.#reconcileAmbientCapsules().finally(() => {
-      this.#ensuringAmbientCapsules = undefined;
-    });
-  }
-
-  #ensuringAmbientCapsules: Promise<void> | undefined;
-
-  // The accounts whose last provisioning failed, and when an open may next try each (see
-  // capsuleRetryDelayMs). In memory only: a new instance tries every account afresh.
-  #capsuleFailures = new Map<number, {count: number, retryAt: number}>();
-
-  async #reconcileAmbientCapsules(): Promise<void> {
+  async ensureAmbientCapsules(): Promise<void> {
     let ownerId = this.ownerId;
     if (!ownerId) return;
     let ownerDo = this.ownerUserDo();
@@ -11736,8 +11712,7 @@ class OverseerImpl implements AgentHooks {
         this.removeGatekeeper(gk.id);
       }
     }
-    let toAdd = accounts.filter(account => !bound.has(account.vendorId) &&
-        Date.now() >= (this.#capsuleFailures.get(account.accountId)?.retryAt ?? 0));
+    let toAdd = accounts.filter(account => !bound.has(account.vendorId));
     if (toAdd.length === 0) return;
 
     // Each singleton account provides a normal Gatekeeper class (imbued via ctx.props with whatever
@@ -11761,22 +11736,10 @@ class OverseerImpl implements AgentHooks {
             cls,
             {type: "ambient", vendorId: account.vendorId, accountId: account.accountId},
             ownerId);
-        this.#capsuleFailures.delete(account.accountId);
       } catch (err) {
-        // An account can declare a singleton and yet provide no session for it. It works as an
-        // account all the same, and only a new version of its gatekeeper can change the answer.
-        if (isMissingMethod(err, "getSingletonGatekeeperClass")) {
-          this.#capsuleFailures.set(account.accountId,
-              {count: 0, retryAt: Date.now() + CAPSULE_RETRY_MAX_MS});
-          return;
-        }
-        let count = (this.#capsuleFailures.get(account.accountId)?.count ?? 0) + 1;
-        this.#capsuleFailures.set(account.accountId,
-            {count, retryAt: Date.now() + capsuleRetryDelayMs(count)});
         this.logger.error("failed to provision ambient capsule", {
           event: "ambient.capsule.provision.failed",
-          vendorId: account.vendorId, accountId: account.accountId, failureCount: count,
-          error: err,
+          vendorId: account.vendorId, accountId: account.accountId, error: err,
         });
       }
     }));
@@ -16589,13 +16552,12 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
   async subscribeToMetadata(
       callback: RpcStub<(metadata: WorkspaceMetadata) => void>)
       : Promise<RpcStub<{}>> {
+    callback = callback.dup();  // keep stub after return
+
     // For collaborators, fetch owner info first: storage is read and subscribed below with no
     // await in between, so an update can't land after the snapshot but before the subscription.
     let owner = this.isOwner
         ? undefined : await retryOnDoReset(() => this.#owner.whoami(), this.impl.logger);
-
-    // Keep stub after return. Not before the fetch, whose failure would leave it to no one.
-    callback = callback.dup();
 
     let metadata: WorkspaceMetadata = {
       id: this.impl.ctx.id.toString(),
@@ -17797,7 +17759,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
         subscriber.metadata(impl.chatMetaForClient(newRecord)).catch(unsubscribe);
       },
       remove(record: AiChatMetadata): void {
-        subscriber.deleted(record.id).catch(unsubscribe);
+        subscriber.deleted(record.id);
       }
     }
 
@@ -18474,10 +18436,10 @@ class UseOverseerInterface extends RpcTarget implements Overseer {
   async subscribeToMetadata(
       callback: RpcStub<(metadata: WorkspaceMetadata) => void>)
       : Promise<RpcStub<{}>> {
+    callback = callback.dup();  // keep stub after return
+
     // Fetch owner info first so the title read and subscription below have no await in between.
     let owner = await this.#ownerProfile();
-
-    callback = callback.dup();  // keep stub after return, once nothing can fail before unsubscribe
 
     let metadata: WorkspaceMetadata = {
       id: this.impl.ctx.id.toString(),
@@ -20071,16 +20033,6 @@ function sessionConnectionGone(impl: OverseerImpl, gatekeeperId: number): boolea
   return impl.storage.gatekeepers.get(gatekeeperId) === undefined;
 }
 
-// A hook's record but for its callback. Reading the record mints a stub of the callback, which is
-// the reader's to dispose.
-type HookState = Omit<BoundHookRecord, "callback">;
-
-function readHookState(impl: OverseerImpl, hookId: number): HookState | undefined {
-  let record = impl.storage.boundHooks.get(hookId);
-  record?.callback[Symbol.dispose]();
-  return record;
-}
-
 // Re-resolve a hook's record and refuse unless it is still enabled and its connection usable.
 // Deleting or disabling the record is the authoritative kill (removeGatekeeper, deleteHook,
 // disableHook), and the capabilities startHook issues are held outside this DO -- in other DOs
@@ -20089,18 +20041,11 @@ function readHookState(impl: OverseerImpl, hookId: number): HookState | undefine
 // quarantined connection refused on the hook routes: the enable that armed a hook may itself be
 // the widening that scheduled a restart, and a shrink-then-rewiden leaves stale firings pointing
 // at a connection pending re-verification (see #gatekeepersPendingRestart).
-function requireLiveHook(impl: OverseerImpl, hookId: number): HookState {
-  let record = readHookState(impl, hookId);
+function requireLiveHook(impl: OverseerImpl, hookId: number): BoundHookRecord {
+  let record = impl.storage.boundHooks.get(hookId);
   if (!record?.enabled) throw new Error("Hook has been deleted or disabled.");
   impl.assertGatekeeperUsable(record.gatekeeperId);
   return record;
-}
-
-// A new stub of a live hook's stored callback, for one call, which must dispose it: once called, it
-// keeps the gadget's facet, and so the workspace, awake until it is disposed or collected.
-function mintHookCallback(impl: OverseerImpl, hookId: number): NativeRpcStub<RpcTarget> {
-  requireLiveHook(impl, hookId);
-  return impl.storage.boundHooks.get(hookId)!.callback;
 }
 
 // The callback startHook returns to each firing: a wrapper that re-resolves the stored callback
@@ -20126,8 +20071,8 @@ function makeHookFiringCallback(impl: OverseerImpl, hookId: number): NativeRpcSt
     // escaping into the RPC machinery that invokes the function (workerd reports that as
     // uncaught, too).
     async apply(_target, _thisArg, args: unknown[]) {
-      using callback = mintHookCallback(impl, hookId);
-      return await Reflect.apply(callback as any, undefined, args);
+      let record = requireLiveHook(impl, hookId);
+      return Reflect.apply(record.callback as any, undefined, args);
     },
     get(_target, prop) {
       // All wildcard properties of a stub appear as functions, so `then` must come back
@@ -20135,8 +20080,8 @@ function makeHookFiringCallback(impl: OverseerImpl, hookId: number): NativeRpcSt
       // dispositions as getGadgetFacet's proxy over the gadget facet.
       if (typeof prop === "symbol" || prop === "then") return undefined;
       return async (...args: unknown[]) => {
-        using callback = mintHookCallback(impl, hookId);
-        return await Reflect.apply((callback as any)[prop], callback, args);
+        let record = requireLiveHook(impl, hookId);
+        return Reflect.apply((record.callback as any)[prop], record.callback, args);
       };
     },
     getPrototypeOf() {
@@ -20241,7 +20186,7 @@ class ApprovalQueueImpl extends RpcTarget implements ApprovalQueue {
   // Why this session is over, if it is: each of these also releases its watchers.
   #ended(): string | undefined {
     if (sessionConnectionGone(this.impl, this.gatekeeperId)) return CONNECTION_GONE;
-    if (this.hookId !== undefined && !readHookState(this.impl, this.hookId)?.enabled) {
+    if (this.hookId !== undefined && !this.impl.storage.boundHooks.get(this.hookId)?.enabled) {
       return "Hook has been deleted or disabled.";
     }
     if (this.executionId !== undefined && this.caller.from === "agent") {
